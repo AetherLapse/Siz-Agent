@@ -9,8 +9,8 @@ package com.seekit.siz
  * Bounded on purpose — a handful of turns and a short window. Anything older is not context, it is a guess.
  */
 class ConversationMemory(
-    private val windowMs: Long = 10 * 60_000L,
-    private val maxTurns: Int = 8,
+    private val windowMs: Long = 6 * 60 * 60_000L,
+    private val maxTurns: Int = 12,
 ) {
 
     data class Turn(
@@ -28,6 +28,14 @@ class ConversationMemory(
     }
 
     fun clear() = turns.clear()
+
+    fun snapshot(): List<Turn> = turns.toList()
+
+    /** Restores a persisted transcript. Old turns are dropped so the window still means something. */
+    fun restore(saved: List<Turn>, now: Long = System.currentTimeMillis()) {
+        turns.clear()
+        saved.filter { now - it.at <= windowMs }.takeLast(maxTurns).forEach { turns.addLast(it) }
+    }
 
     private fun live(now: Long): List<Turn> = turns.filter { now - it.at <= windowMs }
 

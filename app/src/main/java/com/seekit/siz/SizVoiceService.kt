@@ -50,6 +50,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     private val diagnostics by lazy { SizDiagnostics(this) }
     private val localTools by lazy { LocalDeviceTools(this) }
     private val conversation = ConversationMemory()
+    private lateinit var conversationStore: ConversationStore
 
     private val executor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -73,6 +74,8 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     override fun onCreate() {
         super.onCreate()
         createChannel()
+        conversationStore = ConversationStore(this)
+        conversation.restore(conversationStore.load())
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         if (getSharedPreferences("siz", MODE_PRIVATE).getBoolean("speakAnswers", false)) {
             tts = TextToSpeech(this, this)
@@ -100,6 +103,8 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            // Turning Siz off is an explicit close: it forgets, unlike a system-initiated restart.
+            runCatching { forgetConversation() }
             recognitionWanted = false
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -473,6 +478,18 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
      * post, an early return, a stalled network call) used to leave the session open forever, and every later
      * utterance was dropped because Siz still believed it was busy. Nothing legitimate takes this long.
      */
+    /** Records a turn and persists it, so a service restart does not lose the conversation. */
+    private fun remember(phrase: String, subject: String?, detail: String) {
+        conversation.record(phrase, subject, detail, System.currentTimeMillis())
+        conversationStore.save(conversation.snapshot())
+    }
+
+    /** Only an explicit close forgets: dismissal, stop action, or turning Siz off. */
+    private fun forgetConversation() {
+        conversation.clear()
+        conversationStore.clear()
+    }
+
     private fun armSessionWatchdog() {
         val token = epoch.current()
         main.postDelayed({
@@ -501,7 +518,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                 answer.fold(
                     onSuccess = { text ->
                         diagnostics.record("Answer from ${results.size} search result(s)")
-                        conversation.record(question, subject, "answered from ${results.size} source(s)", System.currentTimeMillis())
+                        remember(question, subject, "answered from ${results.size} source(s)")
                         overlay?.showResponse(text, if (results.isEmpty()) "SIZ · UNCONFIRMED" else "")
                         finishCommandSession()
                     },
@@ -935,7 +952,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     private fun completeMediaGoal(action: DirectAction.PlayMedia) {
         val provider = AppIntentRegistry.find(action.app)?.displayName ?: "your media app"
         diagnostics.record("Media goal verified for ${action.query} on $provider")
-        conversation.record("play ${action.query}", action.query, "playing on $provider", System.currentTimeMillis())
+        remember("play ${action.query}", action.query, "playing on $provider")
         overlay?.showResponse("Playing ${action.query} on $provider", "SIZ · COMPLETE")
         finishCommandSession()
     }
@@ -1193,6 +1210,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     }
 
     private fun dismissOverlay() {
+        forgetConversation()
         if (awake) endSession()
         overlay?.cancelConfirmation()
         overlayDismissed = true

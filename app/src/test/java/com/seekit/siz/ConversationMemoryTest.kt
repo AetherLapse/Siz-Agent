@@ -62,3 +62,35 @@ class QuestionSubjectTest {
         assertNull(QuestionSubject.of("hi there friend how are you doing today ok"))
     }
 }
+
+class ConversationPersistenceTest {
+
+    private val now = 5_000_000L
+
+    @Test fun snapshotRestoresTheThread() {
+        val memory = ConversationMemory()
+        memory.record("what's the price of Realme P4 Power", "Realme P4 Power", "answered", now)
+        val saved = memory.snapshot()
+
+        val revived = ConversationMemory()
+        revived.restore(saved, now + 60_000)
+        assertEquals("Realme P4 Power", revived.lastSubject(now + 60_000))
+        assertEquals("Realme P4 Power 256GB variant", revived.expand("and the 256GB variant?", now + 60_000))
+    }
+
+    @Test fun staleTurnsAreDroppedOnRestore() {
+        val memory = ConversationMemory()
+        memory.record("old question", "Old Subject", "answered", now)
+        val revived = ConversationMemory()
+        revived.restore(memory.snapshot(), now + 7 * 60 * 60_000)
+        assertNull(revived.lastSubject(now + 7 * 60 * 60_000))
+    }
+
+    @Test fun clearForgetsEverything() {
+        val memory = ConversationMemory()
+        memory.record("q", "Subject", "detail", now)
+        memory.clear()
+        assertTrue(memory.snapshot().isEmpty())
+        assertNull(memory.lastSubject(now))
+    }
+}
