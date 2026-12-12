@@ -75,7 +75,7 @@ internal class ChatPage(
         }
     }
     private val status = label("", 12f, MUTED).apply {
-        setPadding(dp(4), dp(6), dp(4), dp(6))
+        setPadding(dp(16), dp(10), dp(16), dp(10))
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
     }
     private val input = EditText(context).apply {
@@ -228,10 +228,12 @@ internal class ChatPage(
         val bar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         bar.addView(label("‹ Chats", 15f, MINT).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), 0, dp(16), 0)
+            setPaddingRelative(dp(6), 0, dp(18), 0)
             isFocusable = true
             setOnClickListener { showList() }
         }, LinearLayout.LayoutParams(WRAP_CONTENT, dp(48)))
+        titleView.setTextSize(16f)
+        titleView.setPaddingRelative(0, 0, dp(14), 0)
         bar.addView(titleView, weightedWidth())
         addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         addView(scroll, weightedHeight())
@@ -329,7 +331,7 @@ internal class ChatPage(
                 today.minusDays(1) -> "YESTERDAY"
                 else -> dayFormat.format(day).uppercase(Locale.getDefault())
             }
-            messages.addView(label(date, 10f, MUTED).apply {
+            messages.addView(label(date, 10f, SEPARATOR).apply {
                 gravity = Gravity.CENTER
                 letterSpacing = .12f
                 setPadding(0, dp(12), 0, dp(12))
@@ -440,6 +442,7 @@ internal class ChatPage(
         const val MUTED = 0xFF918FA3.toInt()
         const val SUBTLE = 0xFF6E6C80.toInt()
         const val TIMESTAMP = 0xFF5E5C70.toInt()
+        const val SEPARATOR = 0xFF8E8BA3.toInt()
         const val INK = 0xFF0B0B0F.toInt()
         const val MINT = 0xFFB8FFD9.toInt()
         const val ACTION = 0xFF8B84FF.toInt()

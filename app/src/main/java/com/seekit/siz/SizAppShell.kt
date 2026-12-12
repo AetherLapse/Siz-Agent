@@ -3,6 +3,7 @@ package com.seekit.siz
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -81,32 +82,31 @@ class SizAppShell(
 
         buildCommands(pages[0].getChildAt(0) as LinearLayout)
         // Share extra space after reserving room for the longer labels at 350dp.
-        val tabWidths = intArrayOf(80, 58, 63, 66)
         tabs.forEachIndexed { index, label ->
             val button = tabButtons[index]
-            button.text = when (index) {
-                0 -> "⌘ $label"
-                SETTINGS -> "⚙ $label"
-                else -> label
-            }
+            // BeamButton defaults to dark text because it is normally a light mint button. Inside the dark nav
+            // that made every label nearly invisible, which is what "fucked up the UI" looked like.
+            button.setTextColor(0xFFEDEAF7.toInt())
+            button.text = label
+            button.textSize = 10.5f
+            button.gravity = Gravity.CENTER
+            button.isAllCaps = false
+            button.setSingleLine(true)
+            button.setPadding(0, px(7), 0, px(4))
             val icon = when (index) {
+                0 -> R.drawable.ic_tab_commands
                 CHAT -> R.drawable.ic_tab_chat
                 HOME -> R.drawable.siz_brand_logo
-                else -> null
+                else -> R.drawable.ic_tab_settings
             }
-            if (icon != null) {
-                val drawable = ContextCompat.getDrawable(context, icon)?.mutate()
-                drawable?.setBounds(0, 0, px(23), px(23))
-                button.setCompoundDrawablesRelative(drawable, null, null, null)
-                button.compoundDrawablePadding = px(5)
-            }
-            button.setPaddingRelative(if (icon == null) 0 else px(2), 0, 0, 0)
-            button.setSingleLine()
-            button.textSize = 12f
+            val drawable = ContextCompat.getDrawable(context, icon)?.mutate()
+            drawable?.setBounds(0, 0, px(21), px(21))
+            button.setCompoundDrawablesRelative(null, drawable, null, null)
+            button.compoundDrawablePadding = px(1)
+            button.contentDescription = "$label tab"
             button.setOnClickListener { select(index) }
-            nav.addView(button, LinearLayout.LayoutParams(px(tabWidths[index]), px(52), 1f).apply {
-                if (index > 0) marginStart = px(5)
-            })
+            // Equal quarters: four fixed widths plus the glyphs overflowed a 350dp screen and clipped the labels.
+            nav.addView(button, LinearLayout.LayoutParams(0, px(58), 1f))
         }
         root.addView(nav, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             .apply { setMargins(px(16), px(5), px(16), px(8)) })
