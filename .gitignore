@@ -4,3 +4,7 @@ local.properties
 **/build/
 *.iml
 captures/
+
+# build/IDE artefacts
+.kotlin/
+local.properties

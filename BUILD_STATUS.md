@@ -1,5 +1,31 @@
 # Siz 0.9.3-beta · source verification
 
+## Verified build — 12 Dec 2026
+
+This project now compiles and tests on the host that carries the repo:
+
+```
+./preflight.sh --source-only     → Siz source preflight passed
+./gradlew assembleDebug          → BUILD SUCCESSFUL in 2m 46s (38 tasks)
+./gradlew testDebugUnitTest      → BUILD SUCCESSFUL, tests=56 failures=0 skipped=0
+```
+
+Toolchain used: JDK 21 (targeting Java 17), Android SDK platform 35, build-tools 35.0.0, Gradle 8.10,
+AGP 8.7.3, Kotlin 2.0.21. Artefact `app-debug.apk`, 42 MB, `com.seekit.siz`, versionCode 22.
+
+What the build proved, beyond "it compiles":
+
+- Kotlin compiles clean — the only diagnostics are two `PhoneStateListener` deprecation warnings in
+  `SizVoiceService.kt:14` and `:64`
+- the prebuilt sherpa-onnx native libraries (`libonnxruntime.so`, `libsherpa-onnx-{c,cxx,jni}-api.so`) package
+  correctly; the "unable to strip" notice is expected for prebuilt `.so` files, not a failure
+- dexing, resources, assets, JNI merging and debug signing all complete
+
+Still unverified: **installation and real-device behaviour.** The device cases in the table below have not been run —
+they need the phone.
+
+The original note, kept for context:
+
 This is an Android source project, not an APK. VersionCode 22. The visible
 version badge and copied diagnostics now read the installed package version.
 
