@@ -1,58 +1,74 @@
 package com.seekit.siz
 
 import android.content.Context
+import android.content.SharedPreferences
+import com.seekit.siz.ChatThreads.Message
+import com.seekit.siz.ChatThreads.Role
+import com.seekit.siz.ChatThreads.Thread
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Chat history for the in-app chat screen.
- *
- * Separate from [ConversationStore]: that one is short-term subject memory for the voice flow, this one is the
- * transcript a person reads. Capped so the preference cannot grow without bound.
- */
 class ChatStore(context: Context) {
+    private val prefs = context.getSharedPreferences("siz_chat_threads", Context.MODE_PRIVATE)
 
-    data class Message(val fromUser: Boolean, val text: String, val at: Long)
-
-    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-
-    fun load(): List<Message> {
-        val raw = prefs.getString(KEY, null) ?: return emptyList()
-        return runCatching {
-            val array = JSONArray(raw)
-            (0 until array.length()).mapNotNull { index ->
-                val item = array.optJSONObject(index) ?: return@mapNotNull null
-                val text = item.optString("text")
-                if (text.isBlank()) null
-                else Message(item.optBoolean("user"), text, item.optLong("at"))
-            }
-        }.getOrDefault(emptyList())
+    fun create(): Thread = synchronized(lock) {
+        val existing = readAll()
+        val now = System.currentTimeMillis()
+        val thread = ChatThreads.create(maxOf(now, (existing.maxOfOrNull { it.updatedAt } ?: 0) + 1))
+        val kept = ChatThreads.prune(existing + thread).mapTo(HashSet()) { it.id }
+        val editor = prefs.edit().putString(thread.id, encode(thread))
+        existing.filterNot { it.id in kept }.forEach { editor.remove(it.id) }
+        editor.apply()
+        thread
     }
 
-    fun append(message: Message): List<Message> {
-        val messages = (load() + message).takeLast(LIMIT)
-        save(messages)
-        return messages
+    fun list(): List<Thread> = synchronized(lock) {
+        ChatThreads.newestFirst(readAll())
     }
 
-    fun clear() = prefs.edit().remove(KEY).apply()
+    fun load(id: String): Thread? = synchronized(lock) { prefs.getString(id, null)?.let { decode(id, it) } }
 
-    private fun save(messages: List<Message>) {
-        val array = JSONArray()
-        messages.forEach { message ->
-            array.put(
-                JSONObject()
-                    .put("user", message.fromUser)
-                    .put("text", message.text)
-                    .put("at", message.at),
-            )
+    /** Returns the history immediately before this message, for building the next request's context. */
+    fun append(id: String, message: Message): Thread? = synchronized(lock) {
+        val thread = load(id) ?: return null
+        prefs.edit().putString(id, encode(ChatThreads.append(thread, message))).apply()
+        thread
+    }
+
+    fun register(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+
+    fun unregister(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
+
+    private fun readAll(): List<Thread> = prefs.all.mapNotNull { (id, value) ->
+        (value as? String)?.let { decode(id, it) }
+    }
+
+    private fun decode(id: String, raw: String): Thread? = runCatching {
+        val item = JSONObject(raw)
+        val messages = item.getJSONArray("messages")
+        Thread(id, item.getLong("updatedAt"), item.optString("firstUserTitle").takeIf { it.isNotEmpty() },
+            (0 until messages.length()).map { index ->
+                val message = messages.getJSONObject(index)
+                Message(Role.valueOf(message.getString("role")), message.getString("text"), message.getLong("at"))
+            },
+        )
+    }.getOrNull()
+
+    private fun encode(thread: Thread): String {
+        val messages = JSONArray()
+        thread.messages.forEach { message ->
+            messages.put(JSONObject().put("role", message.role.name).put("text", message.text).put("at", message.at))
         }
-        prefs.edit().putString(KEY, array.toString()).apply()
+        return JSONObject()
+            .put("updatedAt", thread.updatedAt)
+            .put("firstUserTitle", thread.firstUserTitle.orEmpty())
+            .put("messages", messages)
+            .toString()
     }
 
     private companion object {
-        const val PREFS = "siz"
-        const val KEY = "chatMessages"
-        const val LIMIT = 300
+        val lock = Any()
     }
 }

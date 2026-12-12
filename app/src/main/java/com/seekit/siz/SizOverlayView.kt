@@ -59,6 +59,7 @@ class SizOverlayView(
     private val toggle = BeamButton(context)
     private val confirmationRow = LinearLayout(context)
     private var confirmation: (() -> Unit)? = null
+    internal var onConfirmationCancelled: (() -> Unit)? = null
     private var confirmationDeadline = 0L
 
     private val answerLabel = TextView(context)
@@ -325,6 +326,7 @@ class SizOverlayView(
         confirmationRow.addView(ghostButton("Cancel", textSecondary) {
             cancelConfirmation()
             showResponse("Cancelled. Nothing was sent or changed.")
+            onConfirmationCancelled?.invoke()
         }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10f).toInt() })
         confirmationRow.addView(ghostButton("Confirm", mint) {
             val action = confirmation

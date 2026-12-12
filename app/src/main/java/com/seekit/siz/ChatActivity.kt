@@ -1,11 +1,15 @@
 package com.seekit.siz
 
 import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.InputType
+import android.text.TextUtils
+import android.view.View
 import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -15,6 +19,12 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
+import com.seekit.siz.ChatThreads.Message
+import com.seekit.siz.ChatThreads.Role
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -30,6 +40,8 @@ class ChatActivity : AppCompatActivity() {
 
     private lateinit var planner: PlannerClient
     private lateinit var store: ChatStore
+    private lateinit var threadId: String
+    private lateinit var titleView: TextView
     private lateinit var messages: LinearLayout
     private lateinit var scroll: ScrollView
     private lateinit var input: EditText
@@ -37,29 +49,46 @@ class ChatActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private val io = Executors.newSingleThreadExecutor()
     private val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
+    private var displayedMessages = emptyList<Message>()
+    private val historyListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == threadId) refresh()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        planner = PlannerClient(this)
+        threadId = intent.getStringExtra(EXTRA_THREAD_ID) ?: run { finish(); return }
+        planner = PlannerClient(applicationContext)
         store = ChatStore(this)
-        setContentView(buildRoot())
-        store.load().forEach { addBubble(it, persist = false) }
-        if (store.load().isEmpty()) addBubble(
-            ChatStore.Message(false, "Ask me anything — prices, specs, or something on your phone.", System.currentTimeMillis()),
-            persist = false,
-        )
-        scrollToBottom()
+        setChatContent(buildRoot())
+        input.setText(savedInstanceState?.getString("draft"))
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        if (::input.isInitialized) outState.putString("draft", input.text.toString())
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!::store.isInitialized) return
+        store.register(historyListener)
+        refresh()
+    }
+
+    override fun onStop() {
+        if (::store.isInitialized) store.unregister(historyListener)
+        super.onStop()
     }
 
     override fun onDestroy() {
-        io.shutdownNow()
+        io.shutdown()
         super.onDestroy()
     }
 
     private fun buildRoot(): LinearLayout {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0B0B0F"))
+            setBackgroundColor(CHAT_BACKGROUND)
             setPadding(dp(16), dp(20), dp(16), dp(12))
         }
 
@@ -68,29 +97,28 @@ class ChatActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         bar.addView(TextView(this).apply {
-            text = "Siz"
+            text = "‹"
+            contentDescription = "Back to chats"
+            setTextColor(Color.parseColor("#B8FFD9"))
+            textSize = 26f
+            gravity = Gravity.CENTER
+            setOnClickListener { finish() }
+        }, LinearLayout.LayoutParams(dp(40), dp(48)))
+        titleView = TextView(this).apply {
             setTextColor(Color.parseColor("#F3F0FF"))
             textSize = 22f
             setTypeface(typeface, Typeface.BOLD)
-        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        bar.addView(TextView(this).apply {
-            text = "Clear"
-            setTextColor(Color.parseColor("#9C9AAE"))
-            textSize = 14f
-            setPadding(dp(12), dp(8), 0, dp(8))
-            setOnClickListener {
-                store.clear()
-                messages.removeAllViews()
-                addBubble(ChatStore.Message(false, "Cleared. What next?", System.currentTimeMillis()))
-            }
-        })
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        bar.addView(titleView, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         root.addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         status = TextView(this).apply {
-            text = ""
             setTextColor(Color.parseColor("#8B84FF"))
             textSize = 12f
             setPadding(0, dp(4), 0, dp(8))
+            visibility = View.GONE
         }
         root.addView(status, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
@@ -125,6 +153,7 @@ class ChatActivity : AppCompatActivity() {
         composer.addView(input, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         send = TextView(this).apply {
             text = "↑"
+            contentDescription = "Send message"
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor("#0B0B0F"))
             textSize = 20f
@@ -138,57 +167,91 @@ class ChatActivity : AppCompatActivity() {
     }
 
     private fun send() {
+        if (threadId in pendingReplies) return
         val question = input.text?.toString()?.trim().orEmpty()
         if (question.isEmpty()) return
-        input.setText("")
-        addBubble(ChatStore.Message(true, question, System.currentTimeMillis()))
-        setBusy(true)
-
-        MathQuestion.answer(question)?.let { answer ->
-            setBusy(false)
-            addBubble(ChatStore.Message(false, answer.text, System.currentTimeMillis()))
+        val now = System.currentTimeMillis()
+        pendingReplies.add(threadId)
+        val prior = store.append(threadId, Message(Role.USER, question, now))
+        if (prior == null) {
+            pendingReplies.remove(threadId)
+            refresh()
             return
         }
+        input.setText("")
+
+        MathQuestion.answer(question)?.let { answer ->
+            saveReply(Role.ANSWER, answer.text)
+            return
+        }
+        val context = ChatThreads.context(prior)
+        val query = ChatThreads.searchQuery(prior, question, now)
         io.execute {
-            val factual = AnswerIntent.looksFactual(question)
-            val sources = if (factual) {
-                runOnUiThread { status.text = "Searching the web…" }
-                WebSearchClient.sourcesBlock(WebSearchClient.search(question))
+            val sources = if (query != null) {
+                WebSearchClient.sourcesBlock(WebSearchClient.search(query))
             } else "(no results)"
-            val answer = planner.answer(question, sources, contextLine())
+            val answer = planner.answer(question, sources, context)
             runOnUiThread {
-                setBusy(false)
                 answer.fold(
-                    onSuccess = { text -> addBubble(ChatStore.Message(false, text, System.currentTimeMillis())) },
-                    onFailure = { addBubble(ChatStore.Message(false, "Couldn’t reach the planner. Check the endpoint and key in settings.", System.currentTimeMillis())) },
+                    onSuccess = { saveReply(Role.ANSWER, it) },
+                    onFailure = { saveReply(Role.ERROR, "Couldn’t reach the planner. Check the endpoint and key in settings.") },
                 )
             }
         }
     }
 
-    private fun contextLine(): String = store.load().takeLast(6)
-        .joinToString("\n") { (if (it.fromUser) "user: " else "siz: ") + it.text.take(180) }
-
-    private fun setBusy(busy: Boolean) {
-        status.text = if (busy) "Thinking…" else ""
-        send.isEnabled = !busy
-        send.alpha = if (busy) 0.4f else 1f
+    private fun saveReply(role: Role, text: String) {
+        pendingReplies.remove(threadId)
+        store.append(threadId, Message(role, text, System.currentTimeMillis()))
     }
 
-    private fun addBubble(message: ChatStore.Message, persist: Boolean = true) {
-        if (persist) store.append(message)
+    private fun refresh() {
+        val thread = store.load(threadId)
+        if (thread == null) {
+            titleView.text = "Chat unavailable"
+            status.text = "This chat is no longer in your history."
+            status.visibility = View.VISIBLE
+            input.isEnabled = false
+            send.isEnabled = false
+            send.alpha = 0.4f
+            return
+        }
+        titleView.text = thread.title
+        val busy = threadId in pendingReplies
+        status.text = "Thinking…"
+        status.visibility = if (busy) View.VISIBLE else View.GONE
+        send.isEnabled = !busy
+        send.alpha = if (busy) 0.4f else 1f
+        if (displayedMessages == thread.messages) return
+        if (thread.messages.take(displayedMessages.size) == displayedMessages) {
+            thread.messages.drop(displayedMessages.size).forEach(::addBubble)
+        } else {
+            messages.removeAllViews()
+            thread.messages.forEach(::addBubble)
+        }
+        displayedMessages = thread.messages
+        scrollToBottom()
+    }
+
+    private fun addBubble(message: Message) {
+        val fromUser = message.role == Role.USER
+        val action = message.role == Role.ACTION
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = if (message.fromUser) Gravity.END else Gravity.START
+            gravity = if (fromUser) Gravity.END else Gravity.START
         }
         val bubble = TextView(this).apply {
             text = message.text
-            textSize = 15f
+            textSize = if (action) 13f else 15f
             setLineSpacing(dp(3).toFloat(), 1f)
-            setTextColor(if (message.fromUser) Color.parseColor("#0B0B0F") else Color.parseColor("#EEEBFF"))
-            background = rounded(
-                if (message.fromUser) Color.parseColor("#B8FFD9") else Color.parseColor("#191922"),
-                dp(if (message.fromUser) 20 else 6).toFloat(),
+            setTextColor(when {
+                fromUser -> CHAT_BACKGROUND
+                action -> Color.parseColor("#A8A5B8")
+                else -> Color.parseColor("#EEEBFF")
+            })
+            if (!action) background = rounded(
+                if (fromUser) Color.parseColor("#B8FFD9") else Color.parseColor("#191922"),
+                dp(if (fromUser) 20 else 6).toFloat(),
             )
             setPadding(dp(16), dp(12), dp(16), dp(12))
             maxWidth = resources.displayMetrics.widthPixels * 8 / 10
@@ -198,13 +261,12 @@ class ChatActivity : AppCompatActivity() {
         wrapper.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         wrapper.addView(TextView(this).apply {
             text = timeFormat.format(Date(message.at))
-            setTextColor(Color.parseColor("#5E5C70"))
+            setTextColor(Color.parseColor("#9996AD"))
             textSize = 10f
-            gravity = if (message.fromUser) Gravity.END else Gravity.START
+            gravity = if (fromUser) Gravity.END else Gravity.START
             setPadding(0, dp(3), 0, dp(10))
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         messages.addView(wrapper)
-        scrollToBottom()
     }
 
     private fun scrollToBottom() {
@@ -218,4 +280,31 @@ class ChatActivity : AppCompatActivity() {
         }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    companion object {
+        private const val EXTRA_THREAD_ID = "threadId"
+        private val pendingReplies = mutableSetOf<String>()
+
+        fun intent(context: Context, threadId: String): Intent =
+            Intent(context, ChatActivity::class.java).putExtra(EXTRA_THREAD_ID, threadId)
+    }
+}
+
+internal val CHAT_BACKGROUND = Color.parseColor("#0B0B0F")
+
+internal fun AppCompatActivity.setChatContent(root: View) {
+    WindowCompat.setDecorFitsSystemWindows(window, false)
+    val left = root.paddingLeft
+    val top = root.paddingTop
+    val right = root.paddingRight
+    val bottom = root.paddingBottom
+    ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+        val safe = insets.getInsets(
+            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime()
+        )
+        view.updatePadding(left + safe.left, top + safe.top, right + safe.right, bottom + safe.bottom)
+        insets
+    }
+    setContentView(root)
+    ViewCompat.requestApplyInsets(root)
 }

@@ -51,7 +51,12 @@
         <activity
             android:name=".ChatActivity"
             android:exported="false"
+            android:windowSoftInputMode="adjustResize"
             android:label="Chat" />
+        <activity
+            android:name=".ChatListActivity"
+            android:exported="false"
+            android:label="Chats" />
 
         <service
             android:name=".SizVoiceService"
