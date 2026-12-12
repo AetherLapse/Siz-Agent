@@ -9,7 +9,6 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
-import android.text.method.ScrollingMovementMethod
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -19,6 +18,7 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.Space
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
@@ -45,11 +45,17 @@ class SizOverlayView(
 
     private val orb = VoiceOrbView(context)
     private val status = TextView(context)
-    private val responsePanel = LiquidGlassView(context)
     private val responseContent = LinearLayout(context)
-    private val pillPanel = LiquidGlassView(context)
+    private val responseScroll = ScrollView(context).apply {
+        isVerticalScrollBarEnabled = false
+        overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        addView(responseContent, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+    }
+    private val responsePanel = GlassPanel(context, responseScroll, dp(28f), 0xD818181C.toInt())
     private val pillGlow = GlowFrame(context)
     private val pillContent = LinearLayout(context)
+    private val pillPanel = GlassPanel(context, pillContent, dp(30f), 0xC81B1B1F.toInt())
+    private val contentPadding = dp(PANEL_PADDING_DP).toInt()
     private val toggle = BeamButton(context)
     private val confirmationRow = LinearLayout(context)
     private var confirmation: (() -> Unit)? = null
@@ -86,29 +92,19 @@ class SizOverlayView(
             setDuration(240)
             enableTransitionType(LayoutTransition.CHANGING)
         }
-        // Same material as the answer sheet: real liquid glass instead of a flat translucent gradient,
-        // so the controls carry the shiny refractive rim too.
-        pillPanel.apply {
-            cornerRadius = dp(30f)
-            material = GlassMaterial.REGULAR
-            glassTint = 0xC81B1B1F.toInt()
-            refractionHeight = dp(22f)
-            bevelWidth = dp(26f)
-            dispersionStrength = 0.08f
-            enableSensorHighlight = true
-            enableAdaptiveTint = true
-            enableDynamicBackground = true
-            clipChildren = false
+        pillContent.apply {
+            orientation = VERTICAL
+            setPadding(contentPadding, contentPadding, contentPadding, contentPadding)
         }
-        pillContent.apply { orientation = VERTICAL }
-        pillPanel.addView(pillContent, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         buildAnswerSheet()
-        addView(responsePanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+        // The sheet absorbs any height lost to the window limit, leaving room for the pill.
+        addView(responsePanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 1f).apply {
             bottomMargin = dp(10f).toInt()
         })
-        pillGlow.addView(pillPanel, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(72f).toInt()))
-        addView(pillGlow, LayoutParams(LayoutParams.MATCH_PARENT, dp(78f).toInt()))
+        pillGlow.setPadding(0, 0, 0, contentPadding / 2)
+        pillGlow.addView(pillPanel, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(pillGlow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         val header = LinearLayout(context).apply {
             orientation = HORIZONTAL
@@ -119,29 +115,66 @@ class SizOverlayView(
             text = "Listening"
             setTextColor(Color.WHITE)
             textSize = 15f
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8f).toInt(), 0, dp(10f).toInt(), 0)
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setPaddingRelative(contentPadding / 2, 0, contentPadding / 2, 0)
         }
-        header.addView(status, LayoutParams(0, dp(48f).toInt(), 1f))
+        header.addView(status, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         toggle.text = "Pause"
         toggle.textSize = 12f
+        toggle.minimumHeight = dp(48f).toInt()
         toggle.contentDescription = "Pause Siz and cancel the current command"
         toggle.setOnClickListener { onToggle() }
-        header.addView(toggle, LayoutParams(dp(72f).toInt(), dp(48f).toInt()))
-        header.addView(dismissButton(), LayoutParams(dp(40f).toInt(), dp(48f).toInt()).apply {
+        header.addView(toggle, LayoutParams(dp(72f).toInt(), LayoutParams.WRAP_CONTENT))
+        header.addView(dismissButton(), LayoutParams(dp(40f).toInt(), LayoutParams.WRAP_CONTENT).apply {
             marginStart = dp(4f).toInt()
         })
         pillContent.addView(header, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         buildInputRow()
+        // Starts hidden: the pill is collapsed until the header is tapped, and a visible text row here made the
+        // panel taller than its content in earlier builds.
         inputRow.visibility = View.GONE
-        pillContent.setPadding(dp(12f).toInt(), dp(6f).toInt(), dp(12f).toInt(), dp(6f).toInt())
         pillContent.addView(inputRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(8f).toInt()
+            topMargin = contentPadding / 2
         })
         input.setOnEditorActionListener { _, _, _ -> submit(); true }
         header.setOnClickListener { setExpanded(!expanded) }
         contentDescription = "Siz voice status. Tap for text mode."
+    }
+
+    private class GlassPanel(
+        context: Context,
+        private val content: View,
+        radius: Float,
+        tint: Int,
+    ) : FrameLayout(context) {
+        private val glass = LiquidGlassView(context).apply {
+            cornerRadius = radius
+            material = GlassMaterial.REGULAR
+            glassTint = tint
+            val density = resources.displayMetrics.density
+            refractionHeight = 22f * density
+            bevelWidth = 26f * density
+            dispersionStrength = 0.08f
+            enableSensorHighlight = true
+            enableAdaptiveTint = true
+            enableDynamicBackground = true
+            addView(content, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        }
+
+        init {
+            addView(glass, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            // Measure the content first so the backdrop and its foreground share exact bounds.
+            content.measure(widthMeasureSpec, heightMeasureSpec)
+            setMeasuredDimension(content.measuredWidthAndState, content.measuredHeightAndState)
+            glass.measure(
+                MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY),
+            )
+        }
     }
 
 
@@ -224,26 +257,12 @@ class SizOverlayView(
     // ---------------------------------------------------------------- answer sheet
 
     private fun buildAnswerSheet() {
-        // Real liquid glass: the library samples what is drawn behind this view, so the sheet is a
-        // glass surface with a dark, mostly-opaque tint that keeps 19sp text legible over any app.
-        responsePanel.apply {
-            visibility = View.GONE
-            cornerRadius = dp(28f)
-            material = GlassMaterial.REGULAR
-            glassTint = 0xC81B1B1F.toInt()
-            refractionHeight = dp(22f)
-            bevelWidth = dp(26f)
-            dispersionStrength = 0.08f
-            enableSensorHighlight = true
-            enableAdaptiveTint = true
-            enableDynamicBackground = true
-            clipChildren = false
-        }
+        responsePanel.visibility = View.GONE
         responseContent.apply {
             orientation = VERTICAL
-            setPadding(dp(20f).toInt(), dp(18f).toInt(), dp(12f).toInt(), dp(8f).toInt())
+            val padding = contentPadding + contentPadding / 2
+            setPadding(padding, padding, padding, padding)
         }
-        responsePanel.addView(responseContent, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         answerLabel.apply {
             setTextColor(textSecondary)
@@ -260,10 +279,6 @@ class SizOverlayView(
             textSize = 16f
             setLineSpacing(dp(3.5f), 1f)
             setPadding(dp(4f).toInt(), dp(8f).toInt(), dp(8f).toInt(), 0)
-            maxHeight = dp(230f).toInt()
-            isVerticalScrollBarEnabled = false
-            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            movementMethod = ScrollingMovementMethod.getInstance()
             setTextIsSelectable(true)
         }
         responseContent.addView(responseBody, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -310,13 +325,13 @@ class SizOverlayView(
         confirmationRow.addView(ghostButton("Cancel", textSecondary) {
             cancelConfirmation()
             showResponse("Cancelled. Nothing was sent or changed.")
-        }, LayoutParams(LayoutParams.WRAP_CONTENT, dp(44f).toInt()).apply { marginEnd = dp(10f).toInt() })
+        }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10f).toInt() })
         confirmationRow.addView(ghostButton("Confirm", mint) {
             val action = confirmation
             val fresh = android.os.SystemClock.elapsedRealtime() <= confirmationDeadline
             cancelConfirmation()
             if (fresh && action != null) action() else showResponse("Confirmation expired. Ask again.")
-        }, LayoutParams(LayoutParams.WRAP_CONTENT, dp(44f).toInt()))
+        }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         responseContent.addView(confirmationRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
 
@@ -343,10 +358,11 @@ class SizOverlayView(
             setSingleLine(true)
             setBackgroundColor(Color.TRANSPARENT)
             textSize = 16f
+            minimumHeight = dp(48f).toInt()
             setPadding(dp(6f).toInt(), 0, dp(6f).toInt(), 0)
             contentDescription = "Type a command for Siz"
         }
-        inputRow.addView(input, LayoutParams(0, dp(48f).toInt(), 1f))
+        inputRow.addView(input, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         val mic = ImageButton(context).apply {
             setImageResource(R.drawable.ic_siz_mic)
             background = GradientDrawable().apply {
@@ -428,7 +444,7 @@ class SizOverlayView(
         responseBody.textSize = 16f
         responseBody.setTextColor(textPrimary)
         responseBody.text = styledAnswer(message)
-        responseBody.scrollTo(0, 0)
+        responseScroll.scrollTo(0, 0)
         val clean = title.trim().removePrefix("SIZ ·").replace("·", "").trim()
         if (clean.isNotBlank() && !clean.equals("RESPONSE", true) && !clean.equals("WORKING", true)) {
             answerLabel.text = clean.lowercase().replaceFirstChar { it.uppercase() }
@@ -496,6 +512,7 @@ class SizOverlayView(
         text = "✕"
         setTextColor(Color.rgb(0xD8, 0xD6, 0xD3))
         textSize = 17f
+        minimumHeight = dp(48f).toInt()
         gravity = Gravity.CENTER
         contentDescription = "Dismiss Siz overlay; wake word stays ready"
         setOnClickListener { onDismiss() }
@@ -505,6 +522,7 @@ class SizOverlayView(
         text = label
         setTextColor(color)
         textSize = 13f
+        minimumHeight = dp(44f).toInt()
         letterSpacing = .06f
         gravity = Gravity.CENTER
         setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
@@ -532,16 +550,6 @@ class SizOverlayView(
         if (expanded == value) return
         expanded = value
         inputRow.visibility = if (value) View.VISIBLE else View.GONE
-        // The glass captures its backdrop at the size it is measured with. A wrap_content surface that grows
-        // with the text row left the lower half of the panel unglassed, which is the seam visible on device.
-        pillPanel.layoutParams = (pillPanel.layoutParams as FrameLayout.LayoutParams).apply {
-            height = dp(if (value) 128f else 72f).toInt()
-        }
-        pillGlow.layoutParams = (pillGlow.layoutParams as LayoutParams).apply {
-            height = dp(if (value) 134f else 78f).toInt()
-        }
-        pillPanel.requestLayout()
-        pillGlow.requestLayout()
         onFocusChanged(value)
         if (value) {
             input.requestFocus()
@@ -589,4 +597,8 @@ class SizOverlayView(
     }
 
     private fun dp(value: Float) = value * resources.displayMetrics.density
+
+    private companion object {
+        const val PANEL_PADDING_DP = 12f
+    }
 }
