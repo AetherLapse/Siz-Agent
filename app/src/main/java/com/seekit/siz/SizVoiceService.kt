@@ -273,7 +273,8 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                 return
             }
             CommandRouter.Kind.PLANNER -> {
-                startAgentPlan(text)
+                if (AnswerIntent.looksFactual(text) && planner.isConfigured()) startSearchAnswer(text)
+                else startAgentPlan(text)
                 return
             }
             CommandRouter.Kind.SINGLE -> {
@@ -457,6 +458,37 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         var actionCount: Int = 0,
         var plannerTurns: Int = 0,
     )
+
+    /**
+     * Factual question: search first, answer second. Without this the planner answers a price question from
+     * training data, which is exactly the kind of confident-and-wrong Siz must not do.
+     */
+    private fun startSearchAnswer(question: String) {
+        diagnostics.record("Web search selected for a factual question")
+        updateState(VoiceOrbView.State.CONNECTING, "Searching")
+        overlay?.showProgress("Searching the web for “${question.take(60)}”")
+        val token = epoch.current()
+        executor.execute {
+            val results = WebSearchClient.search(question)
+            val sources = WebSearchClient.sourcesBlock(results)
+            val answer = planner.answer(question, sources)
+            main.post {
+                if (!awake || !epoch.accepts(token)) return@post
+                answer.fold(
+                    onSuccess = { text ->
+                        diagnostics.record("Answer from ${results.size} search result(s)")
+                        overlay?.showResponse(text, if (results.isEmpty()) "SIZ · UNCONFIRMED" else "")
+                        finishCommandSession()
+                    },
+                    onFailure = { error ->
+                        diagnostics.record("Search answer failed: ${error.message}")
+                        overlay?.showResponse("I couldn’t check that right now.", "SIZ · COULDN’T COMPLETE")
+                        finishCommandSession()
+                    },
+                )
+            }
+        }
+    }
 
     private fun startAgentPlan(goal: String) {
         diagnostics.record("DeepSeek planner selected")

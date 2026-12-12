@@ -46,7 +46,8 @@ class SizOverlayView(
     private val status = TextView(context)
     private val responsePanel = LiquidGlassView(context)
     private val responseContent = LinearLayout(context)
-    private val pillPanel = GlassPanelLayout(context)
+    private val pillPanel = LiquidGlassView(context)
+    private val pillContent = LinearLayout(context)
     private val toggle = BeamButton(context)
     private val confirmationRow = LinearLayout(context)
     private var confirmation: (() -> Unit)? = null
@@ -83,7 +84,22 @@ class SizOverlayView(
             setDuration(240)
             enableTransitionType(LayoutTransition.CHANGING)
         }
-        pillPanel.useOverlayGlass()
+        // Same material as the answer sheet: real liquid glass instead of a flat translucent gradient,
+        // so the controls carry the shiny refractive rim too.
+        pillPanel.apply {
+            cornerRadius = dp(30f)
+            material = GlassMaterial.REGULAR
+            glassTint = 0xC81B1B1F.toInt()
+            refractionHeight = dp(22f)
+            bevelWidth = dp(26f)
+            dispersionStrength = 0.08f
+            enableSensorHighlight = true
+            enableAdaptiveTint = true
+            enableDynamicBackground = true
+            clipChildren = false
+        }
+        pillContent.apply { orientation = VERTICAL }
+        pillPanel.addView(pillContent, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         buildAnswerSheet()
         addView(responsePanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
@@ -112,10 +128,10 @@ class SizOverlayView(
         header.addView(dismissButton(), LayoutParams(dp(40f).toInt(), dp(48f).toInt()).apply {
             marginStart = dp(4f).toInt()
         })
-        pillPanel.addView(header, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        pillContent.addView(header, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         buildInputRow()
-        pillPanel.addView(inputRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        pillContent.addView(inputRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         input.setOnEditorActionListener { _, _, _ -> submit(); true }
         header.setOnClickListener { setExpanded(!expanded) }
         contentDescription = "Siz voice status. Tap for text mode."
@@ -184,10 +200,10 @@ class SizOverlayView(
 
         responseBody.apply {
             setTextColor(textPrimary)
-            textSize = 19f
-            setLineSpacing(dp(5f), 1f)
+            textSize = 16f
+            setLineSpacing(dp(3.5f), 1f)
             setPadding(dp(4f).toInt(), dp(8f).toInt(), dp(8f).toInt(), 0)
-            maxHeight = dp(272f).toInt()
+            maxHeight = dp(230f).toInt()
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             movementMethod = ScrollingMovementMethod.getInstance()
@@ -198,7 +214,7 @@ class SizOverlayView(
         disclaimer.apply {
             text = "Siz can make mistakes — check anything important."
             setTextColor(textSecondary)
-            textSize = 12f
+            textSize = 11f
             setLineSpacing(dp(2f), 1f)
             setPadding(dp(4f).toInt(), dp(12f).toInt(), dp(8f).toInt(), 0)
         }
@@ -324,11 +340,12 @@ class SizOverlayView(
         if (message.isBlank()) return
         cancelConfirmation()
         answerLabel.visibility = View.GONE
-        displayedText = (if (append && displayedText.isNotBlank()) "$displayedText\n· $message" else message)
-            .takeLast(4000)
-        responseBody.textSize = 16.5f
+        displayedText = AnswerText.plain(
+            if (append && displayedText.isNotBlank()) "$displayedText\n· $message" else message
+        ).takeLast(4000)
+        responseBody.textSize = 14f
         responseBody.setTextColor(Color.rgb(0xD8, 0xD6, 0xD3))
-        responseBody.text = displayedText
+        responseBody.text = styledAnswer(displayedText)
         iconRow.visibility = View.GONE
         disclaimer.visibility = View.VISIBLE
         revealResponse()
@@ -337,10 +354,10 @@ class SizOverlayView(
     fun showResponse(message: String, title: String = "") {
         if (message.isBlank()) return
         cancelConfirmation()
-        displayedText = message
-        responseBody.textSize = 19f
+        displayedText = AnswerText.plain(message)
+        responseBody.textSize = 16f
         responseBody.setTextColor(textPrimary)
-        responseBody.text = message
+        responseBody.text = styledAnswer(message)
         responseBody.scrollTo(0, 0)
         val clean = title.trim().removePrefix("SIZ ·").replace("·", "").trim()
         if (clean.isNotBlank() && !clean.equals("RESPONSE", true) && !clean.equals("WORKING", true)) {
@@ -457,6 +474,38 @@ class SizOverlayView(
             (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
                 .hideSoftInputFromWindow(windowToken, 0)
         }
+    }
+
+    /**
+     * Renders the planner's Markdown as structured text: bold stays bold, bullets get a hanging indent so long
+     * items wrap under the text instead of under the dot, and blank lines become paragraph gaps.
+     */
+    private fun styledAnswer(raw: String): CharSequence {
+        val rows = AnswerText.rows(raw)
+        if (rows.isEmpty()) return AnswerText.plain(raw)
+        val builder = android.text.SpannableStringBuilder()
+        rows.forEachIndexed { index, row ->
+            if (index > 0) builder.append('\n')
+            if (row.text.isEmpty()) return@forEachIndexed
+            val start = builder.length
+            if (row.bullet) builder.append("· ")
+            builder.append(row.text)
+            val indent = dp(12f).toInt()
+            if (row.bullet) {
+                builder.setSpan(android.text.style.LeadingMarginSpan.Standard(0, indent),
+                    start, builder.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            val offset = if (row.bullet) 2 else 0
+            row.bold.forEach { range ->
+                val s = start + offset + range.first
+                val e = start + offset + range.last + 1
+                if (e <= builder.length) {
+                    builder.setSpan(android.text.style.StyleSpan(Typeface.BOLD), s, e,
+                        android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
+        }
+        return builder
     }
 
     private fun dp(value: Float) = value * resources.displayMetrics.density

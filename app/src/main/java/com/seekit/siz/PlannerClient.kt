@@ -145,6 +145,47 @@ class PlannerClient(private val context: Context) {
         }
     }
 
+    /**
+     * Answers a factual question from search snippets. Used instead of [next] when the user asks about the
+     * world (a price, a spec, the news) rather than asking Siz to do something on the phone.
+     */
+    fun answer(question: String, sources: String): Result<String> = runCatching {
+        val endpoint = endpoint()
+        val apiKey = apiKey()
+        val model = model()
+        require(endpoint.startsWith("https://")) { "Use an HTTPS AI endpoint" }
+
+        val body = JSONObject()
+            .put("model", model)
+            .put("stream", false)
+            .put("temperature", 0.2)
+            .put("messages", JSONArray()
+                .put(JSONObject().put("role", "system").put("content", ANSWER_PROMPT))
+                .put(JSONObject().put("role", "user").put("content", "QUESTION: $question\n\nSOURCES:\n$sources")))
+        if (endpoint.contains("api.deepseek.com")) {
+            body.put("thinking", JSONObject().put("type", "disabled"))
+        }
+
+        val connection = URL(endpoint).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 10_000
+            connection.readTimeout = 25_000
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            if (apiKey.isNotBlank()) connection.setRequestProperty("Authorization", "Bearer $apiKey")
+            connection.outputStream.use { it.write(body.toString().toByteArray()) }
+            val ok = connection.responseCode in 200..299
+            val response = (if (ok) connection.inputStream else connection.errorStream)
+                .bufferedReader().use { it.readText() }
+            require(ok) { "Answer HTTP ${connection.responseCode}" }
+            JSONObject(response).getJSONArray("choices").getJSONObject(0)
+                .getJSONObject("message").getString("content").trim()
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     companion object {
         private val ALLOWED_ACTIONS = setOf(
             "open_app", "tap", "long_press", "type_text", "submit", "scroll_down", "scroll_up",
@@ -199,6 +240,19 @@ class PlannerClient(private val context: Context) {
             - message is only for a final answer, completion note, or a question for the user.
             - Do not repeat an action already attempted on the unchanged screen. Switch route or use a visible control.
             - Do not claim success merely because an action was attempted.
+        """.trimIndent()
+
+        private val ANSWER_PROMPT = """
+            You answer questions for Siz, an Android voice assistant. You are given the user's question and web
+            search sources. Answer in at most 45 words, in plain sentences, no Markdown, no bullet lists.
+
+            Rules:
+            - Prices, dates, specs and any "current" fact must come from the sources. Quote the figure and say which
+              source it came from in a few words (for example "Flipkart lists ...").
+            - If the sources disagree, give the range and say so briefly.
+            - If the sources do not contain the answer, say plainly that you could not confirm it — never guess a
+              price or a date.
+            - No preamble, no "according to my sources", no restating the question. One short answer.
         """.trimIndent()
 
         internal fun parseDecision(raw: String): PlannerDecision {
