@@ -1,0 +1,465 @@
+package com.seekit.siz
+
+import android.app.SearchManager
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import android.net.Uri
+import android.provider.AlarmClock
+import android.provider.CalendarContract
+import android.provider.MediaStore
+import android.provider.Settings
+import android.view.KeyEvent
+import java.util.Locale
+
+enum class MediaControl { PLAY, PAUSE, PLAY_PAUSE, NEXT, PREVIOUS, STOP }
+enum class VolumeControl { UP, DOWN, MUTE, UNMUTE }
+
+sealed interface DirectAction {
+    data class PlayMedia(val query: String, val app: String? = null) : DirectAction
+    data class Search(val query: String, val app: String? = null) : DirectAction
+    data class Navigate(val destination: String) : DirectAction
+    data class Dial(val number: String) : DirectAction
+    data class Sms(val number: String, val message: String) : DirectAction
+    data class WhatsApp(val number: String, val message: String) : DirectAction
+    data class Telegram(val username: String, val message: String = "") : DirectAction
+    data class InstagramProfile(val username: String) : DirectAction
+    data class Email(val address: String, val subject: String = "", val body: String = "") : DirectAction
+    data class SetAlarm(val hour: Int, val minute: Int, val label: String = "") : DirectAction
+    data class SetTimer(val seconds: Int, val label: String = "") : DirectAction
+    data class OpenUrl(val url: String) : DirectAction
+    data class Camera(val video: Boolean = false) : DirectAction
+    data class OpenSettings(val panel: String = "settings") : DirectAction
+    data class ControlMedia(val control: MediaControl) : DirectAction
+    data class AdjustVolume(val control: VolumeControl) : DirectAction
+    data class CalendarEvent(val title: String) : DirectAction
+    data class ShareText(val text: String) : DirectAction
+    data class PlayStoreSearch(val query: String) : DirectAction
+}
+
+data class AppIntentProfile(
+    val id: String,
+    val displayName: String,
+    val packageNames: List<String>,
+    val webHost: String? = null,
+    val searchUriTemplate: String? = null,
+    val aliases: List<String> = emptyList(),
+)
+
+object AppIntentRegistry {
+    val profiles = listOf(
+        AppIntentProfile("spotify", "Spotify", listOf("com.spotify.music"), "open.spotify.com", "spotify:search:{query}"),
+        AppIntentProfile("youtube", "YouTube", listOf("com.google.android.youtube"), "www.youtube.com", "https://www.youtube.com/results?search_query={query}"),
+        AppIntentProfile("youtube music", "YouTube Music", listOf("com.google.android.apps.youtube.music"), "music.youtube.com", "https://music.youtube.com/search?q={query}"),
+        AppIntentProfile("maps", "Google Maps", listOf("com.google.android.apps.maps"), "www.google.com", "geo:0,0?q={query}"),
+        AppIntentProfile("whatsapp", "WhatsApp", listOf("com.whatsapp", "com.whatsapp.w4b"), "wa.me"),
+        AppIntentProfile("telegram", "Telegram", listOf("org.telegram.messenger", "org.thunderdog.challegram"), "t.me"),
+        AppIntentProfile("instagram", "Instagram", listOf("com.instagram.android"), "www.instagram.com"),
+        AppIntentProfile("gmail", "Gmail", listOf("com.google.android.gm"), "mail.google.com"),
+        AppIntentProfile("chrome", "Chrome", listOf("com.android.chrome"), null),
+        AppIntentProfile("netflix", "Netflix", listOf("com.netflix.mediaclient"), "www.netflix.com"),
+        AppIntentProfile("prime video", "Prime Video", listOf("com.amazon.avod.thirdpartyclient"), "www.primevideo.com"),
+        AppIntentProfile("amazon", "Amazon", listOf("in.amazon.mShop.android.shopping", "com.amazon.mShop.android.shopping"), "www.amazon.in", "https://www.amazon.in/s?k={query}"),
+        AppIntentProfile("flipkart", "Flipkart", listOf("com.flipkart.android"), "www.flipkart.com", "https://www.flipkart.com/search?q={query}"),
+        AppIntentProfile("zomato", "Zomato", listOf("com.application.zomato"), "www.zomato.com"),
+        AppIntentProfile("swiggy", "Swiggy", listOf("in.swiggy.android"), "www.swiggy.com"),
+        AppIntentProfile("x", "X", listOf("com.twitter.android"), "x.com", "https://x.com/search?q={query}", listOf("twitter")),
+        AppIntentProfile("facebook", "Facebook", listOf("com.facebook.katana"), "www.facebook.com"),
+        AppIntentProfile("messenger", "Messenger", listOf("com.facebook.orca"), "www.messenger.com"),
+        AppIntentProfile("snapchat", "Snapchat", listOf("com.snapchat.android"), "www.snapchat.com"),
+        AppIntentProfile("paytm", "Paytm", listOf("net.one97.paytm"), "paytm.com"),
+        AppIntentProfile("phonepe", "PhonePe", listOf("com.phonepe.app"), "www.phonepe.com"),
+        AppIntentProfile("gpay", "Google Pay", listOf("com.google.android.apps.nbu.paisa.user"), "pay.google.com"),
+        AppIntentProfile("play store", "Google Play", listOf("com.android.vending"), "play.google.com", "market://search?q={query}", listOf("google play store")),
+        AppIntentProfile("linkedin", "LinkedIn", listOf("com.linkedin.android"), "www.linkedin.com", "https://www.linkedin.com/search/results/all/?keywords={query}"),
+        AppIntentProfile("reddit", "Reddit", listOf("com.reddit.frontpage"), "www.reddit.com", "https://www.reddit.com/search/?q={query}"),
+        AppIntentProfile("discord", "Discord", listOf("com.discord"), "discord.com"),
+        AppIntentProfile("drive", "Google Drive", listOf("com.google.android.apps.docs"), "drive.google.com"),
+        AppIntentProfile("photos", "Google Photos", listOf("com.google.android.apps.photos"), "photos.google.com"),
+        AppIntentProfile("keep", "Google Keep", listOf("com.google.android.keep"), "keep.google.com"),
+        AppIntentProfile("calendar", "Google Calendar", listOf("com.google.android.calendar"), "calendar.google.com"),
+        AppIntentProfile("uber", "Uber", listOf("com.ubercab"), "www.uber.com"),
+        AppIntentProfile("ola", "Ola", listOf("com.olacabs.customer"), "www.olacabs.com"),
+        AppIntentProfile("rapido", "Rapido", listOf("com.rapido.passenger"), "www.rapido.bike"),
+    )
+
+    fun find(name: String?): AppIntentProfile? {
+        val normalized = normalize(name)
+        return profiles.firstOrNull {
+            normalized == it.id || normalized == it.displayName.lowercase(Locale.getDefault()) ||
+                it.aliases.any { alias -> normalized == alias.lowercase(Locale.getDefault()) }
+        }
+    }
+
+    fun findMentioned(text: String): AppIntentProfile? {
+        val normalized = normalize(text)
+        return profiles
+            .sortedByDescending { maxOf(it.id.length, it.displayName.length) }
+            .firstOrNull {
+                containsPhrase(normalized, it.id) ||
+                    containsPhrase(normalized, it.displayName.lowercase(Locale.getDefault())) ||
+                    it.aliases.any { alias -> containsPhrase(normalized, alias.lowercase(Locale.getDefault())) }
+            }
+    }
+
+    private fun normalize(value: String?): String = value
+        ?.lowercase(Locale.getDefault())
+        ?.trim()
+        ?.removeSuffix(" app")
+        ?.trim()
+        .orEmpty()
+
+    private fun containsPhrase(text: String, phrase: String): Boolean =
+        Regex("(?:^|[^a-z0-9])${Regex.escape(phrase)}(?:$|[^a-z0-9])").containsMatchIn(text)
+
+    fun searchUri(profile: AppIntentProfile, query: String): Uri? = profile.searchUriTemplate
+        ?.replace("{query}", Uri.encode(query))
+        ?.let(Uri::parse)
+}
+
+object DirectCommandParser {
+    private val volumeUpPatterns = listOf(
+        Regex("""^(?:turn|raise|increase|bump|put)\s+(?:up\s+)?(?:the\s+)?(?:media\s+|music\s+)?volume(?:\s+up)?$"""),
+        Regex("""^(?:turn|put|bring|bump)\s+up\s+(?:the\s+)?(?:media\s+|music\s+)?volume$"""),
+        Regex("""^make\s+(?:it|the\s+music|the\s+sound)\s+louder$"""),
+    )
+    private val volumeDownPatterns = listOf(
+        Regex("""^(?:turn|lower|decrease|reduce|put)\s+(?:down\s+)?(?:the\s+)?(?:media\s+|music\s+)?volume(?:\s+down)?$"""),
+        Regex("""^(?:turn|put|bring)\s+down\s+(?:the\s+)?(?:media\s+|music\s+)?volume$"""),
+        Regex("""^make\s+(?:it|the\s+music|the\s+sound)\s+quieter$"""),
+    )
+
+    fun parse(raw: String): DirectAction? {
+        val text = CommandText.normalize(raw)
+        val lower = text.lowercase(Locale.getDefault())
+
+        when (lower) {
+            "play music", "resume music", "resume playback" -> return DirectAction.ControlMedia(MediaControl.PLAY)
+            "pause", "pause music", "pause playback" -> return DirectAction.ControlMedia(MediaControl.PAUSE)
+            "play pause", "toggle playback" -> return DirectAction.ControlMedia(MediaControl.PLAY_PAUSE)
+            "next", "next song", "next track", "skip song", "skip track" -> return DirectAction.ControlMedia(MediaControl.NEXT)
+            "previous", "previous song", "previous track", "go back a song" -> return DirectAction.ControlMedia(MediaControl.PREVIOUS)
+            "stop music", "stop playback" -> return DirectAction.ControlMedia(MediaControl.STOP)
+            "volume up", "increase volume", "turn volume up" -> return DirectAction.AdjustVolume(VolumeControl.UP)
+            "volume down", "decrease volume", "turn volume down" -> return DirectAction.AdjustVolume(VolumeControl.DOWN)
+            "mute", "mute volume", "mute audio" -> return DirectAction.AdjustVolume(VolumeControl.MUTE)
+            "unmute", "unmute volume", "unmute audio" -> return DirectAction.AdjustVolume(VolumeControl.UNMUTE)
+        }
+        // Route natural audio commands locally before the Jev classifier can
+        // mistake them for a request to open Android Quick Settings.
+        val volumeUtterance = lower.trimEnd('.', '!', '?').removeSuffix(" please").trim()
+        if (volumeUpPatterns.any { it.matches(volumeUtterance) }) return DirectAction.AdjustVolume(VolumeControl.UP)
+        if (volumeDownPatterns.any { it.matches(volumeUtterance) }) return DirectAction.AdjustVolume(VolumeControl.DOWN)
+        Regex("""^(?:search|find)\s+(?:the\s+)?(?:google\s+)?play store\s+for\s+(.+)$""", RegexOption.IGNORE_CASE)
+            .find(text)?.groupValues?.get(1)?.trim()?.let { return DirectAction.PlayStoreSearch(it) }
+        Regex("""^find\s+(.+)\s+on\s+(?:the\s+)?(?:google\s+)?play store$""", RegexOption.IGNORE_CASE)
+            .find(text)?.groupValues?.get(1)?.trim()?.let { return DirectAction.PlayStoreSearch(it) }
+        Regex("""^(?:search|look up)\s+(?:the\s+)?web\s+(?:for\s+)?(.+)$""", RegexOption.IGNORE_CASE)
+            .find(text)?.groupValues?.get(1)?.trim()?.let { return DirectAction.Search(it) }
+        Regex("""^google\s+(.+)$""", RegexOption.IGNORE_CASE)
+            .find(text)?.groupValues?.get(1)?.trim()?.let { return DirectAction.Search(it) }
+        Regex("""^(?:search|find)\s+(.+?)\s+for\s+(.+)$""", RegexOption.IGNORE_CASE)
+            .find(text)?.let { match ->
+                val provider = match.groupValues[1].trim()
+                if (AppIntentRegistry.find(provider) != null) {
+                    return DirectAction.Search(match.groupValues[2].trim(), provider)
+                }
+            }
+
+        Regex("^(?:open|launch)\\s+(.+?)\\s+and\\s+(?:play|listen to)\\s+(.+)$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { match ->
+                return DirectAction.PlayMedia(match.groupValues[2].trim(), match.groupValues[1].trim())
+            }
+        Regex("^(?:open|launch)\\s+(.+?)\\s+and\\s+(?:search(?: for)?|find)\\s+(.+)$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { match ->
+                return DirectAction.Search(match.groupValues[2].trim(), match.groupValues[1].trim())
+            }
+        Regex("^(?:play|listen to)\\s+(.+?)(?:\\s+(?:on|in)\\s+([a-z0-9 ]+))?$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { match ->
+                return DirectAction.PlayMedia(match.groupValues[1].trim(), match.groupValues[2].trim().takeIf { it.isNotBlank() })
+            }
+        Regex("^(?:search(?: for)?|find)\\s+(.+?)(?:\\s+(?:on|in)\\s+([a-z0-9 ]+))?$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { match ->
+                return DirectAction.Search(match.groupValues[1].trim(), match.groupValues[2].trim().takeIf { it.isNotBlank() })
+            }
+        Regex("^(?:navigate|directions|take me|drive|go)\\s+to\\s+(.+)$", RegexOption.IGNORE_CASE)
+            .find(text)?.groupValues?.get(1)?.trim()?.let { return DirectAction.Navigate(it) }
+        Regex("^(?:call|dial)\\s+([+0-9][0-9 ()-]{5,})$", RegexOption.IGNORE_CASE)
+            .find(text)?.groupValues?.get(1)?.let { return DirectAction.Dial(cleanNumber(it)) }
+        Regex("^(?:text|sms)\\s+([+0-9][0-9 ()-]{5,})\\s+(?:saying|that|message)\\s+(.+)$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { return DirectAction.Sms(cleanNumber(it.groupValues[1]), it.groupValues[2].trim()) }
+        Regex("^(?:whatsapp|message on whatsapp)\\s+([+0-9][0-9 ()-]{5,})\\s+(?:saying|that|message)\\s+(.+)$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { return DirectAction.WhatsApp(cleanNumber(it.groupValues[1]), it.groupValues[2].trim()) }
+        Regex("^(?:open|message)\\s+(?:telegram\\s+)?@?([a-z0-9_]{5,})\\s*(?:saying\\s+(.+))?$", RegexOption.IGNORE_CASE)
+            .find(text)?.takeIf { lower.contains("telegram") }?.let {
+                return DirectAction.Telegram(it.groupValues[1], it.groupValues.getOrElse(2) { "" }.trim())
+            }
+        Regex("^(?:open|show)\\s+(?:instagram\\s+)?@([a-z0-9._]+)$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { return DirectAction.InstagramProfile(it.groupValues[1]) }
+        Regex("^(?:email|mail)\\s+([a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,})(?:\\s+(?:about|subject)\\s+(.+))?$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { return DirectAction.Email(it.groupValues[1], it.groupValues.getOrElse(2) { "" }.trim()) }
+        parseTimer(text)?.let { return it }
+        parseAlarm(text)?.let { return it }
+        Regex("""^(?:add|create|schedule)\s+(.+?)\s+(?:to|in|on)\s+(?:my\s+)?calendar$""", RegexOption.IGNORE_CASE)
+            .find(text)?.groupValues?.get(1)?.trim()?.let { return DirectAction.CalendarEvent(it) }
+        Regex("""^share(?:\s+(?:the\s+)?text)?\s+(.+)$""", RegexOption.IGNORE_CASE)
+            .find(text)?.groupValues?.get(1)?.trim()?.let { return DirectAction.ShareText(it) }
+        if (lower in setOf("open camera", "take a photo", "take photo")) return DirectAction.Camera(false)
+        if (lower in setOf("record a video", "open video camera")) return DirectAction.Camera(true)
+        if (lower.startsWith("open settings")) return DirectAction.OpenSettings(lower.removePrefix("open settings").trim())
+        Regex("https?://\\S+", RegexOption.IGNORE_CASE).find(text)?.value?.let { return DirectAction.OpenUrl(it) }
+        return null
+    }
+
+    private fun parseTimer(text: String): DirectAction.SetTimer? {
+        val match = Regex("^(?:set|start)\\s+(?:a\\s+)?timer\\s+(?:for\\s+)?(\\d+)\\s*(seconds?|minutes?|hours?)(?:\\s+(?:called|named)\\s+(.+))?$", RegexOption.IGNORE_CASE)
+            .find(text) ?: return null
+        val amount = match.groupValues[1].toLongOrNull() ?: return null
+        if (amount !in 1..Int.MAX_VALUE.toLong()) return null
+        val seconds = when {
+            match.groupValues[2].startsWith("hour", true) -> amount * 3_600
+            match.groupValues[2].startsWith("minute", true) -> amount * 60
+            else -> amount
+        }
+        if (seconds !in 1..Int.MAX_VALUE.toLong()) return null
+        return DirectAction.SetTimer(seconds.toInt(), match.groupValues.getOrElse(3) { "" }.trim())
+    }
+
+    private fun parseAlarm(text: String): DirectAction.SetAlarm? {
+        val match = Regex("^set\\s+(?:an\\s+)?alarm\\s+(?:for\\s+)?(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?(?:\\s+(?:called|named)\\s+(.+))?$", RegexOption.IGNORE_CASE)
+            .find(text) ?: return null
+        var hour = match.groupValues[1].toIntOrNull() ?: return null
+        val minute = match.groupValues[2].toIntOrNull() ?: 0
+        if (match.groupValues[3].isNotBlank() && hour !in 1..12) return null
+        when (match.groupValues[3].lowercase()) {
+            "pm" -> if (hour < 12) hour += 12
+            "am" -> if (hour == 12) hour = 0
+        }
+        if (hour !in 0..23 || minute !in 0..59) return null
+        return DirectAction.SetAlarm(hour, minute, match.groupValues.getOrElse(4) { "" }.trim())
+    }
+
+    private fun cleanNumber(value: String): String = value.replace(Regex("[^+0-9]"), "")
+}
+
+sealed interface DirectActionResult {
+    data class Launched(
+        val description: String,
+        val verifyWithAgent: Boolean,
+        val expectedPackage: String? = null,
+    ) : DirectActionResult
+    data class Unsupported(val reason: String) : DirectActionResult
+}
+
+class IntentActionRouter(private val context: Context) {
+    internal fun playYouTubeVideo(video: YouTubeVideo): DirectActionResult {
+        if (!Regex("[A-Za-z0-9_-]{6,20}").matches(video.videoId)) {
+            return DirectActionResult.Unsupported("YouTube returned an invalid video ID")
+        }
+        val watchUrl = Uri.parse("https://www.youtube.com/watch?v=${Uri.encode(video.videoId)}")
+        return firstLaunch(
+            "Opening ${video.title} in YouTube",
+            true,
+            "com.google.android.youtube",
+            Intent(Intent.ACTION_VIEW, watchUrl).setPackage("com.google.android.youtube"),
+            Intent(Intent.ACTION_VIEW, watchUrl),
+        )
+    }
+
+    fun execute(action: DirectAction): DirectActionResult = when (action) {
+        is DirectAction.PlayMedia -> playMedia(action)
+        is DirectAction.Search -> search(action)
+        is DirectAction.Navigate -> firstLaunch(
+            "Starting navigation to ${action.destination}", false, "com.google.android.apps.maps",
+            Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=${Uri.encode(action.destination)}")).setPackage("com.google.android.apps.maps"),
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/dir/?api=1&destination=${Uri.encode(action.destination)}")),
+        )
+        is DirectAction.Dial -> firstLaunch(
+            "Opening the dialler", false, null,
+            Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(action.number)}")),
+        )
+        is DirectAction.Sms -> firstLaunch(
+            "Preparing your message", false, null,
+            Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(action.number)}")).putExtra("sms_body", action.message),
+        )
+        is DirectAction.WhatsApp -> {
+            val digits = action.number.removePrefix("+")
+            firstLaunch(
+                "Opening WhatsApp message", false, "com.whatsapp",
+                Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$digits?text=${Uri.encode(action.message)}")).setPackage("com.whatsapp"),
+                Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$digits?text=${Uri.encode(action.message)}")),
+            )
+        }
+        is DirectAction.Telegram -> firstLaunch(
+            "Opening Telegram", action.message.isNotBlank(), "org.telegram.messenger",
+            Intent(Intent.ACTION_VIEW, Uri.parse("tg://resolve?domain=${Uri.encode(action.username)}")).setPackage("org.telegram.messenger"),
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/${Uri.encode(action.username)}")),
+        )
+        is DirectAction.InstagramProfile -> firstLaunch(
+            "Opening @${action.username}", false, "com.instagram.android",
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://www.instagram.com/${Uri.encode(action.username)}/")).setPackage("com.instagram.android"),
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://www.instagram.com/${Uri.encode(action.username)}/")),
+        )
+        is DirectAction.Email -> firstLaunch(
+            "Preparing your email", false, "com.google.android.gm",
+            Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${Uri.encode(action.address)}")).apply {
+                putExtra(Intent.EXTRA_SUBJECT, action.subject)
+                putExtra(Intent.EXTRA_TEXT, action.body)
+            },
+        )
+        is DirectAction.SetAlarm -> firstLaunch(
+            "Setting alarm for ${"%02d:%02d".format(action.hour, action.minute)}", false, null,
+            Intent(AlarmClock.ACTION_SET_ALARM).apply {
+                putExtra(AlarmClock.EXTRA_HOUR, action.hour)
+                putExtra(AlarmClock.EXTRA_MINUTES, action.minute)
+                putExtra(AlarmClock.EXTRA_MESSAGE, action.label)
+                putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+            },
+        )
+        is DirectAction.SetTimer -> firstLaunch(
+            "Starting the timer", false, null,
+            Intent(AlarmClock.ACTION_SET_TIMER).apply {
+                putExtra(AlarmClock.EXTRA_LENGTH, action.seconds)
+                putExtra(AlarmClock.EXTRA_MESSAGE, action.label)
+                putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+            },
+        )
+        is DirectAction.OpenUrl -> firstLaunch("Opening the link", false, null, Intent(Intent.ACTION_VIEW, Uri.parse(action.url)))
+        is DirectAction.Camera -> firstLaunch(
+            if (action.video) "Opening video camera" else "Opening camera", false, null,
+            Intent(if (action.video) MediaStore.ACTION_VIDEO_CAPTURE else MediaStore.ACTION_IMAGE_CAPTURE),
+        )
+        is DirectAction.OpenSettings -> firstLaunch(
+            "Opening settings", false, "com.android.settings",
+            *settingsActions(action.panel).map { Intent(it) }.toTypedArray(),
+        )
+        is DirectAction.ControlMedia -> controlMedia(action.control)
+        is DirectAction.AdjustVolume -> adjustVolume(action.control)
+        is DirectAction.CalendarEvent -> firstLaunch(
+            "Opening a calendar event for review", false, null,
+            Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI).apply {
+                putExtra(CalendarContract.Events.TITLE, action.title)
+            },
+        )
+        is DirectAction.ShareText -> {
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, action.text)
+            }
+            firstLaunch(
+                "Opening the share sheet", false, null,
+                Intent.createChooser(sendIntent, "Share with"),
+            )
+        }
+        is DirectAction.PlayStoreSearch -> playStoreSearch(action.query)
+    }
+
+    private fun playMedia(action: DirectAction.PlayMedia): DirectActionResult {
+        val profile = AppIntentRegistry.find(action.app)
+        val packageName = profile?.packageNames?.firstOrNull()
+        val mediaIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+            putExtra(SearchManager.QUERY, action.query)
+            putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/audio")
+            packageName?.let { setPackage(it) }
+        }
+        val candidates = mutableListOf(mediaIntent)
+        profile?.let { AppIntentRegistry.searchUri(it, action.query) }?.let { searchUri ->
+            candidates += Intent(Intent.ACTION_VIEW, searchUri).apply { packageName?.let { setPackage(it) } }
+        }
+        profile?.packageNames?.forEach { providerPackage ->
+            context.packageManager.getLaunchIntentForPackage(providerPackage)?.let(candidates::add)
+        }
+        val description = profile?.let { "Opening ${action.query} on ${it.displayName}" }
+            ?: "Opening media search for ${action.query}"
+        return firstLaunch(description, true, packageName, *candidates.toTypedArray())
+    }
+
+    private fun search(action: DirectAction.Search): DirectActionResult {
+        val profile = AppIntentRegistry.find(action.app)
+        if (profile == null) return firstLaunch(
+            "Searching for ${action.query}", false, null,
+            Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, action.query),
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=${Uri.encode(action.query)}")),
+        )
+        val uri = AppIntentRegistry.searchUri(profile, action.query)
+            ?: return DirectActionResult.Unsupported("No verified search intent for ${profile.displayName}")
+        return firstLaunch(
+            "Searching ${profile.displayName} for ${action.query}", true, profile.packageNames.firstOrNull(),
+            Intent(Intent.ACTION_VIEW, uri).apply { profile.packageNames.firstOrNull()?.let { setPackage(it) } },
+            Intent(Intent.ACTION_VIEW, uri),
+        )
+    }
+
+    private fun controlMedia(control: MediaControl): DirectActionResult {
+        val keyCode = when (control) {
+            MediaControl.PLAY -> KeyEvent.KEYCODE_MEDIA_PLAY
+            MediaControl.PAUSE -> KeyEvent.KEYCODE_MEDIA_PAUSE
+            MediaControl.PLAY_PAUSE -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            MediaControl.NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
+            MediaControl.PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            MediaControl.STOP -> KeyEvent.KEYCODE_MEDIA_STOP
+        }
+        val label = control.name.lowercase(Locale.getDefault()).replace('_', ' ')
+        return runCatching<DirectActionResult> {
+            val audio = context.getSystemService(AudioManager::class.java)
+            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            DirectActionResult.Launched("Sent $label to the active player", false)
+        }.getOrElse { DirectActionResult.Unsupported("Android rejected the $label media command") }
+    }
+
+    private fun adjustVolume(control: VolumeControl): DirectActionResult {
+        val direction = when (control) {
+            VolumeControl.UP -> AudioManager.ADJUST_RAISE
+            VolumeControl.DOWN -> AudioManager.ADJUST_LOWER
+            VolumeControl.MUTE -> AudioManager.ADJUST_MUTE
+            VolumeControl.UNMUTE -> AudioManager.ADJUST_UNMUTE
+        }
+        val label = control.name.lowercase(Locale.getDefault())
+        return runCatching<DirectActionResult> {
+            context.getSystemService(AudioManager::class.java)
+                .adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+            DirectActionResult.Launched("Music volume: $label", false)
+        }.getOrElse { DirectActionResult.Unsupported("Android rejected the $label volume command") }
+    }
+
+    private fun playStoreSearch(query: String): DirectActionResult = firstLaunch(
+        "Searching Google Play for $query", false, "com.android.vending",
+        Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=${Uri.encode(query)}")).setPackage("com.android.vending"),
+        Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/search?q=${Uri.encode(query)}&c=apps")),
+    )
+
+    private fun firstLaunch(
+        description: String,
+        verifyWithAgent: Boolean,
+        expectedPackage: String?,
+        vararg candidates: Intent,
+    ): DirectActionResult {
+        candidates.forEach { intent ->
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                context.startActivity(intent)
+                return DirectActionResult.Launched(description, verifyWithAgent, expectedPackage)
+            } catch (_: ActivityNotFoundException) {
+                // Try the next verified route.
+            } catch (_: SecurityException) {
+                // Protected or no longer exported; use the next route.
+            }
+        }
+        return DirectActionResult.Unsupported("No installed app accepted the direct intent")
+    }
+
+    private fun settingsActions(panel: String): List<String> = when {
+        panel.contains("wifi", true) -> listOf(Settings.ACTION_WIFI_SETTINGS)
+        panel.contains("bluetooth", true) -> listOf(Settings.ACTION_BLUETOOTH_SETTINGS)
+        panel.contains("display", true) -> listOf(Settings.ACTION_DISPLAY_SETTINGS)
+        panel.contains("sound", true) -> listOf(Settings.ACTION_SOUND_SETTINGS)
+        panel.contains("notification", true) -> listOf(
+            Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS,
+            Settings.ACTION_SETTINGS,
+        )
+        panel.contains("battery", true) -> listOf(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+        else -> listOf(Settings.ACTION_SETTINGS)
+    }
+}

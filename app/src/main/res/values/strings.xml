@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Siz</string>
+    <string name="accessibility_description">Lets Siz tap named controls, type text, scroll, and navigate after a spoken command.</string>
+    <string name="libraries_dev_attribution">Native port of Libraries.dev Thinking Orbs (MIT).</string>
+</resources>

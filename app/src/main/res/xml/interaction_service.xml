@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:recognitionService="com.seekit.siz.SizRecognitionService"
+    android:sessionService="com.seekit.siz.SizInteractionSessionService"
+    android:settingsActivity="com.seekit.siz.MainActivity"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="true" />

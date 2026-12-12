@@ -1,0 +1,434 @@
+package com.seekit.siz
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
+import android.graphics.Bitmap
+import java.io.ByteArrayOutputStream
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import java.util.Locale
+import kotlin.math.max
+
+internal enum class MediaResultAction {
+    PLAYBACK_VISIBLE,
+    RESULT_ACTIVATED,
+    NO_SAFE_MATCH,
+}
+
+class VoiceAccessibilityService : AccessibilityService() {
+    private data class Candidate(val node: AccessibilityNodeInfo, val actionNode: AccessibilityNodeInfo, val score: Int, val area: Int)
+    private data class MediaCandidate(
+        val actionNode: AccessibilityNodeInfo,
+        val score: Int,
+        val top: Int,
+        val area: Int,
+    )
+    @Volatile private var contentRevision = 0L
+    private var cachedSnapshotRevision = -1L
+    private var cachedSnapshotAt = 0L
+    private var cachedSnapshot = ""
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            event?.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        ) contentRevision++
+    }
+    override fun onInterrupt() = Unit
+
+    companion object {
+        private const val SNAPSHOT_CACHE_MS = 450L
+        @Volatile var instance: VoiceAccessibilityService? = null
+            private set
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+    }
+
+    override fun onDestroy() {
+        instance = null
+        super.onDestroy()
+    }
+
+    fun execute(command: VoiceCommand): Boolean = when (command) {
+        is VoiceCommand.Tap -> activateBestMatch(command.label, longPress = false)
+        is VoiceCommand.LongPress -> activateBestMatch(command.label, longPress = true)
+        is VoiceCommand.TypeText -> typeIntoField(command.text)
+        VoiceCommand.Submit -> submitFocusedField()
+        VoiceCommand.ScrollDown -> scroll(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+        VoiceCommand.ScrollUp -> scroll(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+        is VoiceCommand.Swipe -> swipe(command.direction)
+        VoiceCommand.Back -> performGlobalAction(GLOBAL_ACTION_BACK)
+        VoiceCommand.Home -> performGlobalAction(GLOBAL_ACTION_HOME)
+        VoiceCommand.Recents -> performGlobalAction(GLOBAL_ACTION_RECENTS)
+        VoiceCommand.Notifications -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+        VoiceCommand.QuickSettings -> performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+        VoiceCommand.Screenshot -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
+        VoiceCommand.LockScreen -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+        is VoiceCommand.OpenApp, is VoiceCommand.Wait, is VoiceCommand.Question -> false
+    }
+
+    fun visibleControls(limit: Int = 80): List<String> {
+        return collectVisibleControls(rootInActiveWindow, limit)
+    }
+
+    /** Returns a small in-memory JPEG; secure windows and locked screens are refused by Android. */
+    fun captureScreen(callback: (Result<ByteArray>) -> Unit) {
+        if (Build.VERSION.SDK_INT < 30) {
+            callback(Result.failure(UnsupportedOperationException("Screen images require Android 11 or later.")))
+            return
+        }
+        val receiver = object : TakeScreenshotCallback {
+            override fun onSuccess(screenshot: ScreenshotResult) {
+                val bytes = runCatching {
+                    val buffer = screenshot.hardwareBuffer
+                    try {
+                        val bitmap = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
+                            ?: error("Cannot read the captured screen")
+                        val factor = minOf(1f, 1280f / maxOf(bitmap.width, bitmap.height))
+                        val scaled = if (factor < 1f) Bitmap.createScaledBitmap(bitmap,
+                            (bitmap.width * factor).toInt().coerceAtLeast(1),
+                            (bitmap.height * factor).toInt().coerceAtLeast(1), true) else bitmap
+                        try { ByteArrayOutputStream().use { stream ->
+                            scaled.compress(Bitmap.CompressFormat.JPEG, 68, stream)
+                            stream.toByteArray().also { require(it.size <= 1_200_000) { "Screen image exceeds upload limit" } }
+                        } } finally { if (scaled !== bitmap) scaled.recycle(); bitmap.recycle() }
+                    } finally { buffer.close() }
+                }
+                callback(bytes)
+            }
+            override fun onFailure(errorCode: Int) {
+                callback(Result.failure(IllegalStateException("Screen capture unavailable (Android code $errorCode); the app may block screenshots.")))
+            }
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 34) {
+                val windowId = rootInActiveWindow?.windowId ?: error("No active app window")
+                takeScreenshotOfWindow(windowId, mainExecutor, receiver)
+            } else takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor, receiver)
+        }.onFailure { callback(Result.failure(it)) }
+    }
+
+    private fun collectVisibleControls(root: AccessibilityNodeInfo?, limit: Int): List<String> {
+        val values = linkedSetOf<String>()
+        walk(root) { node ->
+            if (!node.isVisibleToUser || node.isPassword) return@walk true
+            val actionable = node.isClickable || node.isLongClickable || clickableAncestor(node) != null
+            semanticMetadata(node).forEach { value ->
+                value.trim().takeIf(String::isNotBlank)?.let {
+                    values += if (actionable) "[tap] $it" else it
+                }
+            }
+            if (values.size >= limit) return@walk false
+            true
+        }
+        return values.take(limit)
+    }
+
+    fun screenSnapshot(limit: Int = 80): String {
+        val revision = contentRevision
+        val now = SystemClock.elapsedRealtime()
+        if (cachedSnapshotRevision == revision && cachedSnapshot.isNotBlank() && now - cachedSnapshotAt < SNAPSHOT_CACHE_MS) {
+            return cachedSnapshot
+        }
+        val root = rootInActiveWindow
+        val packageName = root?.packageName?.toString().orEmpty().ifBlank { "unknown" }
+        val controls = collectVisibleControls(root, limit)
+        return buildString {
+            appendLine("Package: $packageName")
+            appendLine("Visible labels:")
+            if (controls.isEmpty()) append("(none exposed to Accessibility)")
+            else controls.forEach { appendLine("- ${it.replace('\n', ' ').take(120)}") }
+        }.take(8_000).also {
+            cachedSnapshot = it
+            cachedSnapshotRevision = revision
+            cachedSnapshotAt = now
+        }
+    }
+
+    fun hasEditableField(): Boolean = findFirst(rootInActiveWindow) { it.isEditable } != null
+
+    /**
+     * Handles the common provider hand-off where a media intent opens a search
+     * result list instead of beginning playback. Only a visible result whose
+     * label matches the requested query is eligible; toolbar/search controls,
+     * ads, and bottom navigation are deliberately excluded.
+     */
+    internal fun advanceMediaResult(query: String): MediaResultAction {
+        if (MediaUiHeuristics.hasPlaybackEvidence(screenSnapshot(120))) {
+            return MediaResultAction.PLAYBACK_VISIBLE
+        }
+        return if (activateFirstMediaResult(query)) {
+            MediaResultAction.RESULT_ACTIVATED
+        } else {
+            MediaResultAction.NO_SAFE_MATCH
+        }
+    }
+
+    private fun activateFirstMediaResult(query: String): Boolean {
+        val normalizedQuery = normalize(query)
+        if (normalizedQuery.isBlank()) return false
+        val displayHeight = resources.displayMetrics.heightPixels
+        val displayArea = resources.displayMetrics.widthPixels * displayHeight
+        val minimumTop = (displayHeight * 0.12f).toInt()
+        val maximumTop = (displayHeight * 0.92f).toInt()
+        val candidates = mutableListOf<MediaCandidate>()
+        val seenBounds = hashSetOf<String>()
+
+        walk(rootInActiveWindow) { node ->
+            if (!node.isVisibleToUser || !node.isEnabled || node.isEditable) return@walk true
+            val labels = semanticMetadata(node).map(::normalize).filter(String::isNotBlank)
+            val score = labels.maxOfOrNull { matchScore(normalizedQuery, it) } ?: 0
+            if (score < 68 || labels.any(::isUnsafeMediaLabel)) return@walk true
+
+            val actionNode = clickableAncestor(node) ?: return@walk true
+            if (actionNode.isEditable || !actionNode.isEnabled) return@walk true
+            val bounds = android.graphics.Rect().also(actionNode::getBoundsInScreen)
+            val area = bounds.width() * bounds.height()
+            if (bounds.isEmpty || bounds.top < minimumTop || bounds.top > maximumTop || area > displayArea * 0.80f) {
+                return@walk true
+            }
+            val key = "${bounds.left}:${bounds.top}:${bounds.right}:${bounds.bottom}"
+            if (seenBounds.add(key)) candidates += MediaCandidate(actionNode, score, bounds.top, area)
+            true
+        }
+
+        // "First result" means the highest safe query-matching card, not the
+        // lower card with the shortest/exact title.
+        val best = candidates.minWithOrNull(
+            compareBy<MediaCandidate> { it.top }
+                .thenByDescending { it.score }
+                .thenBy { it.area }
+        ) ?: return false
+        return best.actionNode.performAction(AccessibilityNodeInfo.ACTION_CLICK) ||
+            clickNearestParent(best.actionNode) || gestureAt(best.actionNode, 70L)
+    }
+
+    private fun isUnsafeMediaLabel(label: String): Boolean {
+        if (label.isBlank()) return true
+        val exactControls = setOf(
+            "search", "voice search", "back", "home", "shorts", "subscriptions", "library", "you",
+            "more actions", "filters", "clear search query",
+        )
+        return label in exactControls || label == "ad" || label.contains("sponsored") ||
+            label.contains("search suggestion") || label.startsWith("ad ")
+    }
+
+    private fun activateBestMatch(query: String, longPress: Boolean): Boolean {
+        val normalizedQuery = normalize(query)
+        if (normalizedQuery.isBlank()) return false
+        val queryVariants = queryVariants(normalizedQuery)
+        val candidates = mutableListOf<Candidate>()
+        walk(rootInActiveWindow) { node ->
+            if (!node.isVisibleToUser) return@walk true
+            val direct = metadata(node)
+            val nearby = buildList {
+                for (index in 0 until minOf(node.childCount, 12)) node.getChild(index)?.let { addAll(metadata(it)) }
+                node.parent?.let { parent ->
+                    addAll(metadata(parent))
+                    for (index in 0 until minOf(parent.childCount, 16)) parent.getChild(index)?.takeIf { it != node }?.let { addAll(metadata(it)) }
+                }
+            }
+            val directScore = direct.maxOfOrNull { rawLabel ->
+                val label = normalize(rawLabel)
+                queryVariants.maxOf { (variant, penalty) -> matchScore(variant, label) - penalty }
+            } ?: 0
+            val contextScore = nearby.maxOfOrNull { rawLabel ->
+                val label = normalize(rawLabel)
+                queryVariants.maxOf { (variant, penalty) -> matchScore(variant, label) - penalty - 18 }
+            } ?: 0
+            val score = maxOf(directScore, contextScore)
+            if (score > 0) {
+                val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+                candidates += Candidate(node, clickableAncestor(node) ?: node, score, bounds.width() * bounds.height())
+            }
+            true
+        }
+        val best = candidates.maxByOrNull {
+            it.score * 1000 + when {
+                it.actionNode.isClickable -> 120
+                it.actionNode.isEditable || it.actionNode.isFocusable -> 80
+                else -> 0
+            } - (it.area / 20_000)
+        } ?: return false
+        if (best.score < 68) return false
+        val target = best.actionNode
+        return if (longPress) {
+            target.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) || gestureAt(target, 700L)
+        } else {
+            if (target.isEditable || target.isFocusable) {
+                target.performAction(AccessibilityNodeInfo.ACTION_CLICK) ||
+                    target.performAction(AccessibilityNodeInfo.ACTION_FOCUS) || gestureAt(target, 70L)
+            } else {
+                target.performAction(AccessibilityNodeInfo.ACTION_CLICK) || clickNearestParent(target) || gestureAt(target, 70L)
+            }
+        }
+    }
+
+    private fun clickNearestParent(node: AccessibilityNodeInfo): Boolean {
+        var parent = node.parent
+        var depth = 0
+        while (parent != null && depth < 3) {
+            if (parent.isClickable && parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+            parent = parent.parent
+            depth++
+        }
+        return false
+    }
+
+    private fun clickableAncestor(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var current: AccessibilityNodeInfo? = node
+        repeat(5) {
+            if (current?.isClickable == true || current?.isLongClickable == true) return current
+            current = current?.parent
+        }
+        return null
+    }
+
+    private fun metadata(node: AccessibilityNodeInfo): List<String> = buildList {
+        listOf(node.text, node.contentDescription, node.hintText, node.className).forEach { it?.toString()?.let(::add) }
+        if (Build.VERSION.SDK_INT >= 28) {
+            node.paneTitle?.toString()?.let(::add)
+            node.tooltipText?.toString()?.let(::add)
+        }
+        if (Build.VERSION.SDK_INT >= 30) node.stateDescription?.toString()?.let(::add)
+        node.viewIdResourceName?.substringAfterLast('/')?.replace('_', ' ')?.let(::add)
+        if (node.isChecked) add("checked")
+        if (node.isSelected) add("selected")
+        if (!node.isEnabled) add("disabled")
+    }
+
+    private fun semanticMetadata(node: AccessibilityNodeInfo): List<String> = buildList {
+        listOf(node.text, node.contentDescription, node.hintText).forEach { it?.toString()?.let(::add) }
+        if (Build.VERSION.SDK_INT >= 28) {
+            node.paneTitle?.toString()?.let(::add)
+            node.tooltipText?.toString()?.let(::add)
+        }
+        if (Build.VERSION.SDK_INT >= 30) node.stateDescription?.toString()?.let(::add)
+        node.viewIdResourceName?.substringAfterLast('/')?.replace('_', ' ')?.let(::add)
+    }
+
+    private fun typeIntoField(text: String): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val field = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: findFirst(root) { it.isEditable } ?: return false
+        if (!field.isFocused) field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        return field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    private fun submitFocusedField(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val field = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: findFirst(root) { it.isEditable } ?: return false
+        if (Build.VERSION.SDK_INT >= 30 && field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) return true
+        return activateBestMatch("search", false) || activateBestMatch("send", false) || activateBestMatch("go", false)
+    }
+
+    private fun scroll(action: Int): Boolean {
+        val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
+        return findScrollable(focused)?.performAction(action)
+            ?: findScrollable(rootInActiveWindow)?.performAction(action)
+            ?: false
+    }
+
+    private fun swipe(direction: SwipeDirection): Boolean {
+        val metrics = resources.displayMetrics
+        val cx = metrics.widthPixels / 2f
+        val cy = metrics.heightPixels / 2f
+        val dx = metrics.widthPixels * .32f
+        val dy = metrics.heightPixels * .28f
+        val (sx, sy, ex, ey) = when (direction) {
+            SwipeDirection.UP -> floatArrayOf(cx, cy + dy, cx, cy - dy)
+            SwipeDirection.DOWN -> floatArrayOf(cx, cy - dy, cx, cy + dy)
+            SwipeDirection.LEFT -> floatArrayOf(cx + dx, cy, cx - dx, cy)
+            SwipeDirection.RIGHT -> floatArrayOf(cx - dx, cy, cx + dx, cy)
+        }
+        val path = Path().apply { moveTo(sx, sy); lineTo(ex, ey) }
+        return dispatchGesture(GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 320)).build(), null, null)
+    }
+
+    private fun gestureAt(node: AccessibilityNodeInfo, duration: Long): Boolean {
+        val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+        if (bounds.isEmpty) return false
+        val path = Path().apply { moveTo(bounds.exactCenterX(), bounds.exactCenterY()) }
+        return dispatchGesture(GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, duration)).build(), null, null)
+    }
+
+    private fun findScrollable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? = findFirst(node) { it.isScrollable }
+
+    private fun findFirst(node: AccessibilityNodeInfo?, test: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        node ?: return null
+        if (test(node)) return node
+        for (index in 0 until node.childCount) findFirst(node.getChild(index), test)?.let { return it }
+        return null
+    }
+
+    private fun walk(node: AccessibilityNodeInfo?, visit: (AccessibilityNodeInfo) -> Boolean) {
+        node ?: return
+        val stack = java.util.ArrayDeque<AccessibilityNodeInfo>()
+        stack.add(node)
+        var visited = 0
+        while (stack.isNotEmpty() && visited++ < 600) {
+            val current = stack.removeLast()
+            if (!visit(current)) continue
+            for (index in current.childCount - 1 downTo 0) current.getChild(index)?.let(stack::add)
+        }
+    }
+
+    private fun normalize(value: String): String = value.lowercase(Locale.getDefault())
+        .replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()
+
+    private fun queryVariants(query: String): List<Pair<String, Int>> {
+        val variants = mutableListOf(query to 0)
+        when (query) {
+            "search" -> variants += listOf(
+                "ask google" to 4,
+                "search google" to 5,
+                "search or type url" to 6,
+                "search box" to 7
+            )
+            "send" -> variants += listOf("send message" to 4, "submit" to 6)
+        }
+        return variants
+    }
+
+    private fun matchScore(query: String, label: String): Int {
+        if (label.isBlank()) return 0
+        if (query == label) return 100
+        if (label.startsWith(query) || query.startsWith(label)) return 86
+        if (label.contains(query) || query.contains(label)) return 74
+        val q = query.split(' ').toSet()
+        val l = label.split(' ').toSet()
+        val intersection = q.intersect(l).size
+        if (intersection > 0) return 45 + (35 * intersection / max(q.size, l.size))
+        val distance = levenshtein(query, label)
+        val similarity = 1f - distance.toFloat() / max(query.length, label.length)
+        return if (similarity >= .67f) (similarity * 60).toInt() else 0
+    }
+
+    private fun levenshtein(a: String, b: String): Int {
+        var previous = IntArray(b.length + 1) { it }
+        for (i in a.indices) {
+            val current = IntArray(b.length + 1)
+            current[0] = i + 1
+            for (j in b.indices) current[j + 1] = minOf(
+                current[j] + 1,
+                previous[j + 1] + 1,
+                previous[j] + if (a[i] == b[j]) 0 else 1
+            )
+            previous = current
+        }
+        return previous[b.length]
+    }
+
+}

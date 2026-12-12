@@ -1,0 +1,8 @@
+<resources>
+    <color name="ink">#111318</color>
+    <color name="surface">#F6F7FB</color>
+    <color name="primary">#6750A4</color>
+    <color name="white">#FFFFFF</color>
+    <color name="muted">#A9A8BA</color>
+    <color name="card">#18FFFFFF</color>
+</resources>

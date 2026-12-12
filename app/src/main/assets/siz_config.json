@@ -1,0 +1,7 @@
+{
+  "planner_endpoint": "https://api.deepseek.com/chat/completions",
+  "planner_model": "deepseek-v4-flash",
+  "deepseek_api_key": "",
+  "jev_api_key": "",
+  "youtube_api_key": "AIzaSyBto1IcrIA71v3UodbK-zzbM_B8E5IPTPg"
+}

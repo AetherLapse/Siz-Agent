@@ -1,0 +1,563 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_app"
+    android:clipToPadding="false"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="20dp"
+        android:paddingTop="22dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="48dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:contentDescription="Siz logo"
+                android:src="@drawable/siz_brand_logo" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="11dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:letterSpacing="0.18"
+                    android:text="SIZ"
+                    android:textColor="#D9D2FF"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:text="PERSONAL PHONE AGENT"
+                    android:textColor="#77758E"
+                    android:textSize="9sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/versionLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_version_pill"
+                android:fontFamily="sans-serif-medium"
+                android:paddingStart="11dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="11dp"
+                android:paddingBottom="6dp"
+                android:text="Siz"
+                android:textColor="#CBBFFF"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <com.seekit.siz.AuroraPanelLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingStart="20dp"
+            android:paddingTop="18dp"
+            android:paddingEnd="20dp"
+            android:paddingBottom="22dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:text="Your phone, spoken."
+                android:textColor="@color/white"
+                android:textSize="30sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="7dp"
+                android:gravity="center"
+                android:lineSpacingExtra="2dp"
+                android:text="Choose hands-free “Sis” or register Siz as your system assistant for indicator-free idle activation."
+                android:textColor="#AAA8BC"
+                android:textSize="14sp" />
+
+            <com.seekit.siz.VoiceOrbView
+                android:id="@+id/heroOrb"
+                android:layout_width="210dp"
+                android:layout_height="210dp"
+                android:layout_marginTop="2dp" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_status_chip"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="12dp"
+                android:paddingTop="7dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="7dp">
+
+                <View
+                    android:layout_width="7dp"
+                    android:layout_height="7dp"
+                    android:background="@drawable/bg_live_dot" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:text="Two private activation modes"
+                    android:textColor="#C9C5D8"
+                    android:textSize="11sp" />
+            </LinearLayout>
+        </com.seekit.siz.AuroraPanelLayout>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:layout_marginTop="24dp"
+            android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.13"
+            android:text="GET READY"
+            android:textColor="#9C90DD"
+            android:textSize="11sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="9dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="01   Let Siz appear over apps"
+                android:textColor="#F3F0FF"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:text="Shows the orb pill, live action updates, and response panel."
+                android:textColor="#918FA3"
+                android:textSize="12sp" />
+
+            <com.seekit.siz.BeamButton
+                android:id="@+id/overlayButton"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_button_secondary"
+                android:text="Allow overlay"
+                android:textAllCaps="false"
+                android:textColor="#111115" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="15dp"
+                android:layout_marginBottom="15dp"
+                android:background="#20FFFFFF" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="02   Give Siz screen controls"
+                android:textColor="#F3F0FF"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:text="Lets Siz read visible labels, tap controls, type, and navigate."
+                android:textColor="#918FA3"
+                android:textSize="12sp" />
+
+            <com.seekit.siz.BeamButton
+                android:id="@+id/accessibilityButton"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_button_secondary"
+                android:text="Enable screen controls"
+                android:textAllCaps="false"
+                android:textColor="#111115" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="15dp"
+                android:layout_marginBottom="15dp"
+                android:background="#20FFFFFF" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="03   Choose how Siz wakes"
+                android:textColor="#F3F0FF"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/activationDescription"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:lineSpacingExtra="2dp"
+                android:text="Choose hands-free wake word or indicator-free system assistant activation."
+                android:textColor="#918FA3"
+                android:textSize="12sp" />
+
+            <com.seekit.siz.BeamButton
+                android:id="@+id/systemAssistantButton"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_button_secondary"
+                android:text="Use system assistant"
+                android:textAllCaps="false"
+                android:textColor="#111115" />
+
+            <com.seekit.siz.BeamButton
+                android:id="@+id/wakeWordButton"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_button_secondary"
+                android:text="Use “Sis” wake word"
+                android:textAllCaps="false"
+                android:textColor="#111115" />
+
+            <com.seekit.siz.BeamButton
+                android:id="@+id/startButton"
+                android:layout_width="match_parent"
+                android:layout_height="54dp"
+                android:layout_marginTop="18dp"
+                android:text="Start Siz"
+                android:textAllCaps="false"
+                android:textColor="#111115"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <com.seekit.siz.BeamButton
+                android:id="@+id/stopButton"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_button_danger"
+                android:text="Turn off Siz"
+                android:textAllCaps="false"
+                android:textColor="#111115" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:layout_marginTop="24dp"
+            android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.13"
+            android:text="INTELLIGENCE"
+            android:textColor="#9C90DD"
+            android:textSize="11sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="9dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Jev · Fast command routing"
+                android:textColor="#F3F0FF"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:text="Handles quick single actions such as open, tap, scroll, and back."
+                android:textColor="#918FA3"
+                android:textSize="12sp" />
+
+            <EditText
+                android:id="@+id/jevApiKeyInput"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_input"
+                android:hint="TypeFace API key"
+                android:inputType="textPassword"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:textColor="@color/white"
+                android:textColorHint="#77758B"
+                android:textSize="14sp" />
+
+            <com.seekit.siz.BeamButton
+                android:id="@+id/saveJevButton"
+                android:layout_width="match_parent"
+                android:layout_height="49dp"
+                android:layout_marginTop="9dp"
+                android:background="@drawable/bg_button_secondary"
+                android:text="Save and test Jev"
+                android:textAllCaps="false"
+                android:textColor="#111115" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="YouTube · Direct first-result playback"
+                android:textColor="#F3F0FF"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:lineSpacingExtra="2dp"
+                android:text="Resolves the top video ID before opening YouTube. The bundled key survives reinstalls; this field can override it."
+                android:textColor="#918FA3"
+                android:textSize="12sp" />
+
+            <EditText
+                android:id="@+id/youtubeApiKeyInput"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_input"
+                android:hint="YouTube Data API v3 key"
+                android:inputType="textPassword"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:textColor="@color/white"
+                android:textColorHint="#77758B"
+                android:textSize="14sp" />
+
+            <com.seekit.siz.BeamButton
+                android:id="@+id/saveYoutubeButton"
+                android:layout_width="match_parent"
+                android:layout_height="49dp"
+                android:layout_marginTop="9dp"
+                android:background="@drawable/bg_button_secondary"
+                android:text="Save and test YouTube"
+                android:textAllCaps="false"
+                android:textColor="#111115" />
+        </LinearLayout>
+
+        <com.seekit.siz.AuroraPanelLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:orientation="vertical"
+            android:padding="17dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_version_pill"
+                android:paddingStart="10dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="5dp"
+                android:text="AGENT MODE"
+                android:textColor="#D4C9FF"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="11dp"
+                android:text="DeepSeek · Planner and replies"
+                android:textColor="#FFFFFF"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:lineSpacingExtra="2dp"
+                android:text="Plans multi-step goals from the current screen and powers Siz’s expanded text responses."
+                android:textColor="#AAA5BF"
+                android:textSize="13sp" />
+
+            <EditText
+                android:id="@+id/endpointInput"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="14dp"
+                android:background="@drawable/bg_input"
+                android:hint="https://api.deepseek.com/chat/completions"
+                android:inputType="textUri"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:textColor="@color/white"
+                android:textColorHint="#77758B"
+                android:textSize="13sp" />
+
+            <EditText
+                android:id="@+id/modelInput"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_input"
+                android:hint="deepseek-v4-flash"
+                android:inputType="text"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:textColor="@color/white"
+                android:textColorHint="#77758B"
+                android:textSize="14sp" />
+
+            <EditText
+                android:id="@+id/apiKeyInput"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_input"
+                android:hint="DeepSeek API key"
+                android:inputType="textPassword"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:textColor="@color/white"
+                android:textColorHint="#77758B"
+                android:textSize="14sp" />
+
+            <com.seekit.siz.BeamButton
+                android:id="@+id/saveButton"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="11dp"
+                android:text="Enable DeepSeek agent"
+                android:textAllCaps="false"
+                android:textColor="#111115"
+                android:textStyle="bold" />
+        </com.seekit.siz.AuroraPanelLayout>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:layout_marginTop="24dp"
+            android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.13"
+            android:text="RELIABILITY &amp; DISCOVERY"
+            android:textColor="#9C90DD"
+            android:textSize="11sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="9dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="More direct. Easier to debug."
+                android:textColor="#F3F0FF"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:lineSpacingExtra="3dp"
+                android:text="Try “pause music”, “next song”, “volume down”, “take a screenshot”, “add dinner to my calendar”, “share text…”, or “find Notion on Play Store”."
+                android:textColor="#918FA3"
+                android:textSize="12sp" />
+
+            <com.seekit.siz.BeamButton
+                android:id="@+id/batteryButton"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:layout_marginTop="13dp"
+                android:background="@drawable/bg_button_secondary"
+                android:text="Review battery optimization"
+                android:textAllCaps="false"
+                android:textColor="#111115" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="7dp"
+                android:text="Allowing unrestricted background use helps wake-word mode survive aggressive phone battery managers."
+                android:textColor="#77758B"
+                android:textSize="11sp" />
+
+            <com.seekit.siz.BeamButton
+                android:id="@+id/diagnosticsButton"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:layout_marginTop="13dp"
+                android:background="@drawable/bg_button_secondary"
+                android:text="Copy last command diagnostics"
+                android:textAllCaps="false"
+                android:textColor="#111115" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="7dp"
+                android:text="Includes the command, planner actions, and visible labels. Review before sharing; API-key patterns are redacted automatically."
+                android:textColor="#77758B"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/statusText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:background="@drawable/bg_status"
+            android:lineSpacingExtra="2dp"
+            android:padding="16dp"
+            android:text="Ready for setup"
+            android:textColor="#E9E5FF"
+            android:textSize="13sp" />
+    </LinearLayout>
+</ScrollView>
