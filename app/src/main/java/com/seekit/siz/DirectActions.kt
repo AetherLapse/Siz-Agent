@@ -356,23 +356,50 @@ class IntentActionRouter(private val context: Context) {
     }
 
     private fun playMedia(action: DirectAction.PlayMedia): DirectActionResult {
-        val profile = AppIntentRegistry.find(action.app)
-        val packageName = profile?.packageNames?.firstOrNull()
-        val mediaIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+        // A bare "play <song>" names no provider, and Android answers such an intent with the "Open with" chooser:
+        // Spotify, YouTube Music and any local player all claim MEDIA_PLAY_FROM_SEARCH. The chooser then covers
+        // the provider, Siz's provider-screen check fails, and it reports a failure while the song is one tap
+        // away. So resolve a concrete package first and target it — the chooser never appears.
+        val namedProfile = AppIntentRegistry.find(action.app)
+        val baseIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
             putExtra(SearchManager.QUERY, action.query)
             putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/audio")
-            packageName?.let { setPackage(it) }
         }
-        val candidates = mutableListOf(mediaIntent)
-        profile?.let { AppIntentRegistry.searchUri(it, action.query) }?.let { searchUri ->
-            candidates += Intent(Intent.ACTION_VIEW, searchUri).apply { packageName?.let { setPackage(it) } }
+        val targetPackage = namedProfile?.packageNames?.firstOrNull()
+            ?: resolveMediaHandler(baseIntent)
+        targetPackage?.let(baseIntent::setPackage)
+
+        val candidates = mutableListOf(baseIntent)
+        namedProfile?.let { profile ->
+            AppIntentRegistry.searchUri(profile, action.query)?.let { searchUri ->
+                candidates += Intent(Intent.ACTION_VIEW, searchUri).apply {
+                    profile.packageNames.firstOrNull()?.let { pkg -> setPackage(pkg) }
+                }
+            }
+            profile.packageNames.forEach { providerPackage ->
+                context.packageManager.getLaunchIntentForPackage(providerPackage)?.let(candidates::add)
+            }
         }
-        profile?.packageNames?.forEach { providerPackage ->
-            context.packageManager.getLaunchIntentForPackage(providerPackage)?.let(candidates::add)
-        }
-        val description = profile?.let { "Opening ${action.query} on ${it.displayName}" }
+        val description = namedProfile?.let { "Opening ${action.query} on ${it.displayName}" }
             ?: "Opening media search for ${action.query}"
-        return firstLaunch(description, true, packageName, *candidates.toTypedArray())
+        return firstLaunch(description, true, targetPackage, *candidates.toTypedArray())
+    }
+
+    /**
+     * The package that should receive a provider-less play command: a known provider when one is installed,
+     * otherwise whatever the system offers, so an unrecognised player still gets the intent instead of a chooser.
+     */
+    private fun resolveMediaHandler(intent: Intent): String? {
+        val handlers = runCatching {
+            context.packageManager.queryIntentActivities(intent, 0).map { it.activityInfo.packageName }.distinct()
+        }.getOrDefault(emptyList())
+        if (handlers.isEmpty()) return null
+        val known = AppIntentRegistry.profiles.filter { profile ->
+            profile.packageNames.any { it in handlers } && profile.id in MediaProviderPicker.preference
+        }
+        val chosenId = MediaProviderPicker.pick(known.map { it.id })
+        val chosen = known.firstOrNull { it.id == chosenId }
+        return chosen?.packageNames?.firstOrNull { it in handlers } ?: handlers.first()
     }
 
     private fun search(action: DirectAction.Search): DirectActionResult {

@@ -4,6 +4,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.app.KeyguardManager
@@ -832,8 +833,10 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                 MediaResultAction.PLAYBACK_VISIBLE -> {
                     if (MediaUiHeuristics.hasProviderPlaybackEvidence(currentScreenSnapshot(), AppIntentRegistry.find(action.app))) {
                         completeMediaGoal(action)
-                    } else if (planner.isConfigured()) planNext(run)
-                    else fail("Playback could not be verified in the selected app")
+                    } else confirmPlayback(action) {
+                        if (planner.isConfigured()) planNext(run)
+                        else fail("Playback could not be verified in the selected app")
+                    }
                 }
                 MediaResultAction.RESULT_ACTIVATED -> {
                     run.actionCount++
@@ -842,6 +845,9 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                     waitForScreenReady(providerScreen, MEDIA_START_TIMEOUT_MS) {
                         val afterScreen = currentScreenSnapshot()
                         if (MediaUiHeuristics.hasProviderPlaybackEvidence(afterScreen, AppIntentRegistry.find(action.app))) {
+                            completeMediaGoal(action)
+                        } else if (audioIsPlaying()) {
+                            diagnostics.record("Playback confirmed from audio output")
                             completeMediaGoal(action)
                         } else if (planner.isConfigured()) {
                             run.history += "The first-result tap did not visibly advance [choose a different visible control]"
@@ -852,6 +858,11 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                     }
                 }
                 MediaResultAction.NO_SAFE_MATCH -> {
+                    if (audioIsPlaying()) {
+                        diagnostics.record("Playback confirmed from audio output despite no safe match")
+                        completeMediaGoal(action)
+                        return@waitForScreenReady
+                    }
                     run.history += "Media search results are open, but no safe query-matching result was auto-selected [tap an exact visible result; do not repeat play_media]"
                     if (planner.isConfigured()) {
                         overlay?.showProgress("Choosing from visible results", append = true)
@@ -862,6 +873,37 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                 }
             }
         }
+    }
+
+    /** True while the device is actually emitting music, whatever app is doing it. */
+    private fun audioIsPlaying(): Boolean = runCatching {
+        val audio = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        audio.isMusicActive
+    }.getOrDefault(false)
+
+    /**
+     * Confirms a play command by listening rather than trusting the provider's UI.
+     * Any player — including ones Siz has never seen — counts if sound comes out.
+     */
+    private fun confirmPlayback(action: DirectAction.PlayMedia, onMissing: () -> Unit) {
+        val deadline = android.os.SystemClock.elapsedRealtime() + MediaVerification.AUDIO_GRACE_MS
+        val token = epoch.current()
+        val poll = object : Runnable {
+            override fun run() {
+                if (!awake || !epoch.accepts(token)) return
+                if (MediaVerification.verdict(false, audioIsPlaying()) == MediaVerification.Verdict.PLAYING) {
+                    diagnostics.record("Playback confirmed from audio output")
+                    completeMediaGoal(action)
+                    return
+                }
+                if (android.os.SystemClock.elapsedRealtime() >= deadline) {
+                    onMissing()
+                    return
+                }
+                main.postDelayed(this, MediaVerification.AUDIO_POLL_MS)
+            }
+        }
+        main.postDelayed(poll, MediaVerification.AUDIO_POLL_MS)
     }
 
     private fun completeMediaGoal(action: DirectAction.PlayMedia) {
