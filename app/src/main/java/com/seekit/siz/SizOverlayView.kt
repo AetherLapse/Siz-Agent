@@ -22,6 +22,8 @@ import android.widget.Space
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import com.example.liquidglass.GlassMaterial
+import com.example.liquidglass.LiquidGlassView
 
 /**
  * The floating Siz surface.
@@ -42,7 +44,8 @@ class SizOverlayView(
 
     private val orb = VoiceOrbView(context)
     private val status = TextView(context)
-    private val responsePanel = LinearLayout(context)
+    private val responsePanel = LiquidGlassView(context)
+    private val responseContent = LinearLayout(context)
     private val pillPanel = GlassPanelLayout(context)
     private val toggle = BeamButton(context)
     private val confirmationRow = LinearLayout(context)
@@ -148,17 +151,26 @@ class SizOverlayView(
     // ---------------------------------------------------------------- answer sheet
 
     private fun buildAnswerSheet() {
+        // Real liquid glass: the library samples what is drawn behind this view, so the sheet is a
+        // glass surface with a dark, mostly-opaque tint that keeps 19sp text legible over any app.
         responsePanel.apply {
-            orientation = VERTICAL
             visibility = View.GONE
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(28f)
-                setColor(ink)
-                setStroke(dp(1f).toInt().coerceAtLeast(1), 0x14FFFFFF)
-            }
+            cornerRadius = dp(28f)
+            material = GlassMaterial.REGULAR
+            glassTint = 0xC81B1B1F.toInt()
+            refractionHeight = dp(22f)
+            bevelWidth = dp(26f)
+            dispersionStrength = 0.08f
+            enableSensorHighlight = true
+            enableAdaptiveTint = true
+            enableDynamicBackground = true
+            clipChildren = false
+        }
+        responseContent.apply {
+            orientation = VERTICAL
             setPadding(dp(20f).toInt(), dp(18f).toInt(), dp(12f).toInt(), dp(8f).toInt())
         }
+        responsePanel.addView(responseContent, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         answerLabel.apply {
             setTextColor(textSecondary)
@@ -168,7 +180,7 @@ class SizOverlayView(
             setPadding(dp(4f).toInt(), 0, dp(8f).toInt(), 0)
             visibility = View.GONE
         }
-        responsePanel.addView(answerLabel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        responseContent.addView(answerLabel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         responseBody.apply {
             setTextColor(textPrimary)
@@ -181,7 +193,7 @@ class SizOverlayView(
             movementMethod = ScrollingMovementMethod.getInstance()
             setTextIsSelectable(true)
         }
-        responsePanel.addView(responseBody, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        responseContent.addView(responseBody, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         disclaimer.apply {
             text = "Siz can make mistakes — check anything important."
@@ -190,7 +202,7 @@ class SizOverlayView(
             setLineSpacing(dp(2f), 1f)
             setPadding(dp(4f).toInt(), dp(12f).toInt(), dp(8f).toInt(), 0)
         }
-        responsePanel.addView(disclaimer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        responseContent.addView(disclaimer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         iconRow.apply {
             orientation = HORIZONTAL
@@ -206,7 +218,7 @@ class SizOverlayView(
         iconRow.addView(Space(context), LayoutParams(0, 1, 1f))
         iconRow.addView(iconButton(R.drawable.ic_siz_close, "Close the answer") { hideResponse() },
             LayoutParams(dp(44f).toInt(), dp(44f).toInt()))
-        responsePanel.addView(iconRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        responseContent.addView(iconRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         confirmationLabel.apply {
             setTextColor(amber)
@@ -214,7 +226,7 @@ class SizOverlayView(
             setPadding(dp(4f).toInt(), dp(2f).toInt(), dp(8f).toInt(), 0)
             visibility = View.GONE
         }
-        responsePanel.addView(confirmationLabel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        responseContent.addView(confirmationLabel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         confirmationRow.apply {
             orientation = HORIZONTAL
@@ -232,7 +244,7 @@ class SizOverlayView(
             cancelConfirmation()
             if (fresh && action != null) action() else showResponse("Confirmation expired. Ask again.")
         }, LayoutParams(LayoutParams.WRAP_CONTENT, dp(44f).toInt()))
-        responsePanel.addView(confirmationRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        responseContent.addView(confirmationRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
 
     // ---------------------------------------------------------------- input pill
