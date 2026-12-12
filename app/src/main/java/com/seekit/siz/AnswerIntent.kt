@@ -26,6 +26,8 @@ object AnswerIntent {
     fun looksFactual(raw: String): Boolean {
         val text = raw.trim()
         if (text.length < 4) return false
+        // Pure arithmetic is computed locally; sending it to search produced "I could not confirm".
+        if (MathQuestion.expression(text) != null) return false
         if (!factSeeking.containsMatchIn(text)) return false
         // "what's playing" / "open chrome and search" are actions, not lookups.
         return !deviceAction.containsMatchIn(text)

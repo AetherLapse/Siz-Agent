@@ -265,6 +265,15 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             executeDirectGoal(text, action)
             return
         }
+        // Arithmetic is answered here, not by search: a calculator page cannot hold a 408-digit number, so the
+        // planner would (correctly) refuse and the user got "I could not confirm" for something exact.
+        MathQuestion.answer(text)?.let { answer ->
+            diagnostics.record("Answered arithmetic locally")
+            remember(text, null, "computed locally")
+            overlay?.showResponse(answer.text, if (answer.exact) "SIZ · COMPUTED" else "SIZ · APPROXIMATE")
+            finishCommandSession()
+            return
+        }
         val decision = CommandRouter.decide(text, planner.isConfigured(), jev.isConfigured())
         if (decision.note.isNotBlank()) diagnostics.record("Route: ${decision.note}")
         when (decision.kind) {

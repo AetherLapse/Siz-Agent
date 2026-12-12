@@ -43,9 +43,10 @@ class ChatActivity : AppCompatActivity() {
         planner = PlannerClient(this)
         store = ChatStore(this)
         setContentView(buildRoot())
-        store.load().forEach(::addBubble)
+        store.load().forEach { addBubble(it, persist = false) }
         if (store.load().isEmpty()) addBubble(
             ChatStore.Message(false, "Ask me anything — prices, specs, or something on your phone.", System.currentTimeMillis()),
+            persist = false,
         )
         scrollToBottom()
     }
@@ -143,6 +144,11 @@ class ChatActivity : AppCompatActivity() {
         addBubble(ChatStore.Message(true, question, System.currentTimeMillis()))
         setBusy(true)
 
+        MathQuestion.answer(question)?.let { answer ->
+            setBusy(false)
+            addBubble(ChatStore.Message(false, answer.text, System.currentTimeMillis()))
+            return
+        }
         io.execute {
             val factual = AnswerIntent.looksFactual(question)
             val sources = if (factual) {
@@ -169,7 +175,8 @@ class ChatActivity : AppCompatActivity() {
         send.alpha = if (busy) 0.4f else 1f
     }
 
-    private fun addBubble(message: ChatStore.Message) {
+    private fun addBubble(message: ChatStore.Message, persist: Boolean = true) {
+        if (persist) store.append(message)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = if (message.fromUser) Gravity.END else Gravity.START

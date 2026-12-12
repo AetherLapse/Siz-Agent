@@ -108,7 +108,7 @@ class SizOverlayView(
             bottomMargin = dp(10f).toInt()
         })
         pillGlow.addView(pillPanel, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(72f).toInt()))
-        addView(pillGlow, LayoutParams(LayoutParams.MATCH_PARENT, dp(92f).toInt()))
+        addView(pillGlow, LayoutParams(LayoutParams.MATCH_PARENT, dp(78f).toInt()))
 
         val header = LinearLayout(context).apply {
             orientation = HORIZONTAL
@@ -172,13 +172,13 @@ class SizOverlayView(
             val w = width.toFloat()
             val h = height.toFloat()
             if (w <= 0f || h <= 0f) return
-            val radius = w * 0.55f
-            val centerY = h * 0.72f
+            val radius = w * 0.34f
+            val centerY = h * 0.88f
             paint.shader = android.graphics.RadialGradient(
                 w / 2f, centerY, radius,
                 intArrayOf(
-                    adjust(0x66B8FFD9, alphaFactor),
-                    adjust(0x33A98BFF, alphaFactor),
+                    adjust(0x2EB8FFD9, alphaFactor),
+                    adjust(0x14A98BFF, alphaFactor),
                     0x00000000,
                 ),
                 floatArrayOf(0f, 0.55f, 1f),
@@ -538,7 +538,7 @@ class SizOverlayView(
             height = dp(if (value) 128f else 72f).toInt()
         }
         pillGlow.layoutParams = (pillGlow.layoutParams as LayoutParams).apply {
-            height = dp(if (value) 148f else 92f).toInt()
+            height = dp(if (value) 134f else 78f).toInt()
         }
         pillPanel.requestLayout()
         pillGlow.requestLayout()
