@@ -88,7 +88,7 @@ class SizAppShell(
             // Settings, the brand mark for Home, a bubble for Chat.
             button.setTextColor(0xFFEDEAF7.toInt())
             button.isAllCaps = false
-            button.textSize = 12f
+            button.textSize = 11.5f
             button.gravity = Gravity.CENTER
             button.isSingleLine = true
             button.setPadding(0, 0, 0, 0)
@@ -99,7 +99,7 @@ class SizAppShell(
             }
             val icon = when (index) {
                 CHAT -> R.drawable.ic_tab_chat
-                HOME -> R.drawable.siz_brand_logo
+                HOME -> R.drawable.ic_tab_home
                 else -> null
             }
             if (icon != null) {
