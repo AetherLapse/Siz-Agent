@@ -1076,7 +1076,8 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     private fun showOverlay() {
         if (overlayDismissed || overlay != null || !Settings.canDrawOverlays(this)) return
         val view = SizOverlayView(this, onSubmit = { processCommand(it) }, onFocusChanged = ::setOverlayFocusable,
-            onToggle = ::togglePaused, onDismiss = ::dismissOverlay)
+            onToggle = ::togglePaused, onDismiss = ::dismissOverlay,
+            onSpeak = { text -> runCatching { tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, ANSWER_UTTERANCE) } })
         val params = WindowManager.LayoutParams(
             dp(350), WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,

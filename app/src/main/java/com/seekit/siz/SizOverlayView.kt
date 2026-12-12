@@ -4,44 +4,68 @@ import android.animation.LayoutTransition
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.text.method.ScrollingMovementMethod
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
-import android.window.OnBackInvokedCallback
-import android.window.OnBackInvokedDispatcher
 import android.view.inputmethod.InputMethodManager
-import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Space
 import android.widget.TextView
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 
+/**
+ * The floating Siz surface.
+ *
+ * Two pieces, deliberately different in material:
+ *  - the pill with the orb (status, pause, dismiss) keeps its glass and its beam — that part works
+ *  - the answer sheet is a flat near-black card with large type, a quiet disclaimer and an icon row, modelled on
+ *    the assistant overlays people already use on their phones instead of a 2019 chat bubble
+ */
 class SizOverlayView(
     context: Context,
     private val onSubmit: (String) -> Unit,
     private val onFocusChanged: (Boolean) -> Unit,
     private val onToggle: () -> Unit,
     private val onDismiss: () -> Unit,
+    private val onSpeak: (String) -> Unit = {},
 ) : LinearLayout(context) {
+
     private val orb = VoiceOrbView(context)
     private val status = TextView(context)
-    private val responsePanel = GlassPanelLayout(context)
+    private val responsePanel = LinearLayout(context)
     private val pillPanel = GlassPanelLayout(context)
     private val toggle = BeamButton(context)
     private val confirmationRow = LinearLayout(context)
     private var confirmation: (() -> Unit)? = null
     private var confirmationDeadline = 0L
-    private val responseEyebrow = TextView(context)
+
+    private val answerLabel = TextView(context)
     private val responseBody = TextView(context)
-    private val responseActions = LinearLayout(context)
+    private val disclaimer = TextView(context)
+    private val iconRow = LinearLayout(context)
+    private val confirmationLabel = TextView(context)
     private val inputRow = LinearLayout(context)
     private val input = EditText(context)
     private var expanded = false
     private var displayedText = ""
     private var backDispatcher: OnBackInvokedDispatcher? = null
     private var backCallback: OnBackInvokedCallback? = null
+
+    private val ink = Color.rgb(0x1B, 0x1B, 0x1F)
+    private val textPrimary = Color.rgb(0xE8, 0xE6, 0xE3)
+    private val textSecondary = Color.rgb(0x9A, 0xA0, 0xA6)
+    private val mint = Color.rgb(0x8D, 0xDF, 0xD3)
+    private val amber = Color.rgb(0xFF, 0xD1, 0x66)
 
     init {
         orientation = VERTICAL
@@ -57,15 +81,17 @@ class SizOverlayView(
             enableTransitionType(LayoutTransition.CHANGING)
         }
         pillPanel.useOverlayGlass()
-        responsePanel.useOverlayGlass()
 
-        buildResponsePanel()
+        buildAnswerSheet()
         addView(responsePanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(12f).toInt()
+            bottomMargin = dp(10f).toInt()
         })
         addView(pillPanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        val header = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val header = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         header.addView(orb, LayoutParams(dp(48f).toInt(), dp(48f).toInt()))
         status.apply {
             text = "Listening"
@@ -80,27 +106,12 @@ class SizOverlayView(
         toggle.contentDescription = "Pause Siz and cancel the current command"
         toggle.setOnClickListener { onToggle() }
         header.addView(toggle, LayoutParams(dp(72f).toInt(), dp(48f).toInt()))
-        header.addView(actionButton("×") { onDismiss() }.apply {
-            contentDescription = "Dismiss Siz overlay; wake word stays ready"
-            textSize = 20f
-        }, LayoutParams(dp(42f).toInt(), dp(48f).toInt()).apply { marginStart = dp(6f).toInt() })
+        header.addView(dismissButton(), LayoutParams(dp(40f).toInt(), dp(48f).toInt()).apply {
+            marginStart = dp(4f).toInt()
+        })
         pillPanel.addView(header, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        inputRow.orientation = HORIZONTAL
-        inputRow.gravity = Gravity.CENTER_VERTICAL
-        inputRow.visibility = View.GONE
-        input.apply {
-            hint = "Message Siz"
-            setHintTextColor(Color.rgb(135, 135, 145))
-            setTextColor(Color.WHITE)
-            setSingleLine(true)
-            setBackgroundColor(Color.TRANSPARENT)
-            textSize = 15f
-            contentDescription = "Type a command for Siz"
-        }
-        inputRow.addView(input, LayoutParams(0, dp(48f).toInt(), 1f))
-        val send = actionButton("Send") { submit() }
-        inputRow.addView(send, LayoutParams(dp(78f).toInt(), dp(42f).toInt()))
+        buildInputRow()
         pillPanel.addView(inputRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         input.setOnEditorActionListener { _, _, _ -> submit(); true }
         header.setOnClickListener { setExpanded(!expanded) }
@@ -134,63 +145,140 @@ class SizOverlayView(
         super.onDetachedFromWindow()
     }
 
-    private fun buildResponsePanel() {
+    // ---------------------------------------------------------------- answer sheet
+
+    private fun buildAnswerSheet() {
         responsePanel.apply {
             orientation = VERTICAL
             visibility = View.GONE
-            setPadding(dp(14f).toInt(), dp(12f).toInt(), dp(14f).toInt(), dp(11f).toInt())
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(28f)
+                setColor(ink)
+                setStroke(dp(1f).toInt().coerceAtLeast(1), 0x14FFFFFF)
+            }
+            setPadding(dp(20f).toInt(), dp(18f).toInt(), dp(12f).toInt(), dp(8f).toInt())
         }
-        responseEyebrow.apply {
-            text = "SIZ"
-            setTextColor(Color.rgb(184, 169, 255))
+
+        answerLabel.apply {
+            setTextColor(textSecondary)
             textSize = 11f
-            letterSpacing = .16f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            letterSpacing = .1f
+            setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
+            setPadding(dp(4f).toInt(), 0, dp(8f).toInt(), 0)
+            visibility = View.GONE
         }
+        responsePanel.addView(answerLabel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
         responseBody.apply {
-            setTextColor(Color.rgb(243, 241, 255))
-            textSize = 14.5f
-            setLineSpacing(dp(2f), 1f)
-            setPadding(0, dp(7f).toInt(), 0, dp(7f).toInt())
-            maxHeight = dp(250f).toInt()
-            isVerticalScrollBarEnabled = true
+            setTextColor(textPrimary)
+            textSize = 19f
+            setLineSpacing(dp(5f), 1f)
+            setPadding(dp(4f).toInt(), dp(8f).toInt(), dp(8f).toInt(), 0)
+            maxHeight = dp(272f).toInt()
+            isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            movementMethod = android.text.method.ScrollingMovementMethod.getInstance()
+            movementMethod = ScrollingMovementMethod.getInstance()
             setTextIsSelectable(true)
         }
-        responseActions.apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-        }
-        val copy = actionButton("Copy") {
-            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("Siz response", displayedText))
-            it.text = "Copied"
-            it.postDelayed({ it.text = "Copy" }, 1_200)
-        }
-        val close = actionButton("Close") { hideResponse() }
-        responseActions.addView(Space(context), LayoutParams(0, 1, 1f))
-        responseActions.addView(copy, LayoutParams(dp(74f).toInt(), dp(38f).toInt()))
-        responseActions.addView(close, LayoutParams(dp(74f).toInt(), dp(38f).toInt()).apply {
-            marginStart = dp(7f).toInt()
-        })
-        responsePanel.addView(responseEyebrow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         responsePanel.addView(responseBody, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        responsePanel.addView(responseActions, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        confirmationRow.orientation = HORIZONTAL
-        confirmationRow.visibility = View.GONE
-        confirmationRow.addView(actionButton("Cancel") {
+
+        disclaimer.apply {
+            text = "Siz can make mistakes — check anything important."
+            setTextColor(textSecondary)
+            textSize = 12f
+            setLineSpacing(dp(2f), 1f)
+            setPadding(dp(4f).toInt(), dp(12f).toInt(), dp(8f).toInt(), 0)
+        }
+        responsePanel.addView(disclaimer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
+        iconRow.apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setPadding(0, dp(2f).toInt(), 0, 0)
+        }
+        iconRow.addView(iconButton(R.drawable.ic_siz_copy, "Copy the answer") { copyAnswer() },
+            LayoutParams(dp(44f).toInt(), dp(44f).toInt()))
+        iconRow.addView(iconButton(R.drawable.ic_siz_share, "Share the answer") { shareAnswer() },
+            LayoutParams(dp(44f).toInt(), dp(44f).toInt()))
+        iconRow.addView(iconButton(R.drawable.ic_siz_speaker, "Read the answer aloud") { onSpeak(displayedText) },
+            LayoutParams(dp(44f).toInt(), dp(44f).toInt()))
+        iconRow.addView(Space(context), LayoutParams(0, 1, 1f))
+        iconRow.addView(iconButton(R.drawable.ic_siz_close, "Close the answer") { hideResponse() },
+            LayoutParams(dp(44f).toInt(), dp(44f).toInt()))
+        responsePanel.addView(iconRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
+        confirmationLabel.apply {
+            setTextColor(amber)
+            textSize = 13f
+            setPadding(dp(4f).toInt(), dp(2f).toInt(), dp(8f).toInt(), 0)
+            visibility = View.GONE
+        }
+        responsePanel.addView(confirmationLabel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
+        confirmationRow.apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.END
+            visibility = View.GONE
+            setPadding(0, dp(2f).toInt(), dp(4f).toInt(), dp(4f).toInt())
+        }
+        confirmationRow.addView(ghostButton("Cancel", textSecondary) {
             cancelConfirmation()
             showResponse("Cancelled. Nothing was sent or changed.")
-        }, LayoutParams(0, dp(48f).toInt(), 1f))
-        confirmationRow.addView(actionButton("Confirm") {
+        }, LayoutParams(LayoutParams.WRAP_CONTENT, dp(44f).toInt()).apply { marginEnd = dp(10f).toInt() })
+        confirmationRow.addView(ghostButton("Confirm", mint) {
             val action = confirmation
             val fresh = android.os.SystemClock.elapsedRealtime() <= confirmationDeadline
             cancelConfirmation()
             if (fresh && action != null) action() else showResponse("Confirmation expired. Ask again.")
-        }, LayoutParams(0, dp(48f).toInt(), 1f).apply { marginStart = dp(8f).toInt() })
-        responsePanel.addView(confirmationRow)
+        }, LayoutParams(LayoutParams.WRAP_CONTENT, dp(44f).toInt()))
+        responsePanel.addView(confirmationRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
+
+    // ---------------------------------------------------------------- input pill
+
+    private fun buildInputRow() {
+        inputRow.apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(26f)
+                setColor(Color.rgb(0x26, 0x26, 0x2B))
+            }
+            setPadding(dp(6f).toInt(), dp(3f).toInt(), dp(6f).toInt(), dp(3f).toInt())
+        }
+        inputRow.addView(iconButton(R.drawable.ic_siz_plus, "Back to voice") { setExpanded(false) },
+            LayoutParams(dp(40f).toInt(), dp(48f).toInt()))
+        input.apply {
+            hint = "Ask Siz"
+            setHintTextColor(Color.rgb(0x8C, 0x8F, 0x9A))
+            setTextColor(Color.WHITE)
+            setSingleLine(true)
+            setBackgroundColor(Color.TRANSPARENT)
+            textSize = 16f
+            setPadding(dp(6f).toInt(), 0, dp(6f).toInt(), 0)
+            contentDescription = "Type a command for Siz"
+        }
+        inputRow.addView(input, LayoutParams(0, dp(48f).toInt(), 1f))
+        val mic = ImageButton(context).apply {
+            setImageResource(R.drawable.ic_siz_mic)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(textPrimary)
+            }
+            scaleType = ImageView.ScaleType.CENTER
+            setPadding(dp(9f).toInt(), dp(9f).toInt(), dp(9f).toInt(), dp(9f).toInt())
+            contentDescription = "Send this command"
+            setOnClickListener { submit() }
+        }
+        inputRow.addView(mic, LayoutParams(dp(40f).toInt(), dp(40f).toInt()).apply {
+            marginStart = dp(4f).toInt()
+        })
+    }
+
+    // ---------------------------------------------------------------- public API
 
     fun setPaused(paused: Boolean) {
         toggle.text = if (paused) "Resume" else "Pause"
@@ -200,12 +288,16 @@ class SizOverlayView(
     fun cancelConfirmation() {
         confirmation = null
         confirmationRow.visibility = View.GONE
+        confirmationLabel.visibility = View.GONE
     }
 
     fun showConfirmation(message: String, action: () -> Unit) {
-        showResponse(message, "SIZ · YOUR CONFIRMATION")
+        showResponse(message, "")
         confirmation = action
         confirmationDeadline = android.os.SystemClock.elapsedRealtime() + 30_000
+        confirmationLabel.text = "Waiting for your confirmation · 30s"
+        confirmationLabel.setTextColor(amber)
+        confirmationLabel.visibility = View.VISIBLE
         confirmationRow.visibility = View.VISIBLE
     }
 
@@ -219,22 +311,36 @@ class SizOverlayView(
     fun showProgress(message: String, append: Boolean = false) {
         if (message.isBlank()) return
         cancelConfirmation()
-        responseEyebrow.text = "SIZ · WORKING"
-        val line = "• $message"
-        displayedText = (if (append && displayedText.isNotBlank()) "$displayedText\n$line" else line).takeLast(4000)
+        answerLabel.visibility = View.GONE
+        displayedText = (if (append && displayedText.isNotBlank()) "$displayedText\n· $message" else message)
+            .takeLast(4000)
+        responseBody.textSize = 16.5f
+        responseBody.setTextColor(Color.rgb(0xD8, 0xD6, 0xD3))
         responseBody.text = displayedText
-        responseActions.visibility = View.GONE
+        iconRow.visibility = View.GONE
+        disclaimer.visibility = View.VISIBLE
         revealResponse()
     }
 
-    fun showResponse(message: String, title: String = "SIZ · RESPONSE") {
+    fun showResponse(message: String, title: String = "") {
         if (message.isBlank()) return
         cancelConfirmation()
-        responseEyebrow.text = title
         displayedText = message
+        responseBody.textSize = 19f
+        responseBody.setTextColor(textPrimary)
         responseBody.text = message
         responseBody.scrollTo(0, 0)
-        responseActions.visibility = View.VISIBLE
+        val clean = title.trim().removePrefix("SIZ ·").replace("·", "").trim()
+        if (clean.isNotBlank() && !clean.equals("RESPONSE", true) && !clean.equals("WORKING", true)) {
+            answerLabel.text = clean.lowercase().replaceFirstChar { it.uppercase() }
+            answerLabel.setTextColor(
+                if (clean.contains("COULDN", true) || clean.contains("FAIL", true)) Color.rgb(0xFF, 0x8A, 0x8A)
+                else textSecondary
+            )
+            answerLabel.visibility = View.VISIBLE
+        } else answerLabel.visibility = View.GONE
+        disclaimer.visibility = View.VISIBLE
+        iconRow.visibility = View.VISIBLE
         revealResponse()
     }
 
@@ -259,12 +365,59 @@ class SizOverlayView(
         responsePanel.animate().alpha(1f).translationY(0f).setDuration(260).start()
     }
 
-    private fun actionButton(label: String, click: (Button) -> Unit) = BeamButton(context).apply {
+    // ---------------------------------------------------------------- helpers
+
+    private fun copyAnswer() {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Siz response", displayedText))
+    }
+
+    private fun shareAnswer() {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, displayedText)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(send, "Share Siz answer").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        }
+    }
+
+    private fun iconButton(drawable: Int, description: String, click: () -> Unit) = ImageButton(context).apply {
+        setImageResource(drawable)
+        background = null
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        setPadding(dp(11f).toInt(), dp(11f).toInt(), dp(11f).toInt(), dp(11f).toInt())
+        contentDescription = description
+        setOnClickListener { click() }
+    }
+
+    private fun dismissButton() = TextView(context).apply {
+        text = "✕"
+        setTextColor(Color.rgb(0xD8, 0xD6, 0xD3))
+        textSize = 17f
+        gravity = Gravity.CENTER
+        contentDescription = "Dismiss Siz overlay; wake word stays ready"
+        setOnClickListener { onDismiss() }
+    }
+
+    private fun ghostButton(label: String, color: Int, click: () -> Unit) = TextView(context).apply {
         text = label
-        isAllCaps = false
-        textSize = 12f
-        setPadding(dp(8f).toInt(), 0, dp(8f).toInt(), 0)
-        setOnClickListener { click(this) }
+        setTextColor(color)
+        textSize = 13f
+        letterSpacing = .06f
+        gravity = Gravity.CENTER
+        setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
+        setPadding(dp(16f).toInt(), 0, dp(16f).toInt(), 0)
+        isClickable = true
+        isFocusable = true
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(22f)
+            setColor(0x14FFFFFF)
+        }
+        setOnClickListener { click() }
     }
 
     private fun submit() {
