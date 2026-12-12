@@ -49,10 +49,14 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     private val youtube by lazy { YouTubeClient(this) }
     private val diagnostics by lazy { SizDiagnostics(this) }
     private val localTools by lazy { LocalDeviceTools(this) }
+    private val conversation = ConversationMemory()
+
     private val executor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val epoch = CommandEpoch()
     private var ttsReady = false
+    private val SESSION_TIMEOUT_MS = 30_000L
+
     private var awake = false
     private var listening = false
     private var recognitionWanted = false
@@ -464,20 +468,40 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
      * Factual question: search first, answer second. Without this the planner answers a price question from
      * training data, which is exactly the kind of confident-and-wrong Siz must not do.
      */
+    /**
+     * Safety net for the reported "it stops responding": a command that never reaches its finish path (a failed
+     * post, an early return, a stalled network call) used to leave the session open forever, and every later
+     * utterance was dropped because Siz still believed it was busy. Nothing legitimate takes this long.
+     */
+    private fun armSessionWatchdog() {
+        val token = epoch.current()
+        main.postDelayed({
+            if (!awake || !epoch.accepts(token)) return@postDelayed
+            diagnostics.record("Session watchdog: command stalled, returning to idle")
+            commandFailed = true
+            overlay?.showResponse("That took too long — try again.", "SIZ · TIMED OUT")
+            finishCommandSession()
+        }, SESSION_TIMEOUT_MS)
+    }
+
     private fun startSearchAnswer(question: String) {
         diagnostics.record("Web search selected for a factual question")
+        armSessionWatchdog()
         updateState(VoiceOrbView.State.CONNECTING, "Searching")
-        overlay?.showProgress("Searching the web for “${question.take(60)}”")
+        val query = conversation.expand(question, System.currentTimeMillis())
+        val subject = QuestionSubject.of(question) ?: QuestionSubject.of(query)
+        overlay?.showProgress("Searching the web for “${query.take(60)}”")
         val token = epoch.current()
         executor.execute {
-            val results = WebSearchClient.search(question)
+            val results = WebSearchClient.search(query)
             val sources = WebSearchClient.sourcesBlock(results)
-            val answer = planner.answer(question, sources)
+            val answer = planner.answer(query, sources, conversation.contextLine(System.currentTimeMillis()))
             main.post {
                 if (!awake || !epoch.accepts(token)) return@post
                 answer.fold(
                     onSuccess = { text ->
                         diagnostics.record("Answer from ${results.size} search result(s)")
+                        conversation.record(question, subject, "answered from ${results.size} source(s)", System.currentTimeMillis())
                         overlay?.showResponse(text, if (results.isEmpty()) "SIZ · UNCONFIRMED" else "")
                         finishCommandSession()
                     },
@@ -492,6 +516,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     }
 
     private fun startAgentPlan(goal: String) {
+        armSessionWatchdog()
         diagnostics.record("DeepSeek planner selected")
         updateState(VoiceOrbView.State.CONNECTING, "Planning")
         overlay?.showProgress("Planning the next steps")
@@ -499,6 +524,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     }
 
     private fun executeDirectGoal(goal: String, action: DirectAction) {
+        armSessionWatchdog()
         if (action is DirectAction.PlayMedia && isYouTube(action) && youtube.isConfigured()) {
             updateState(VoiceOrbView.State.CONNECTING, "Finding top YouTube result")
             overlay?.showProgress("Resolving the first YouTube result", append = true)
@@ -615,7 +641,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         diagnostics.record("Planner turn ${run.plannerTurns}; ${screen.take(1_500)}")
         updateState(VoiceOrbView.State.CONNECTING, "Planning action ${run.actionCount + 1}")
         executor.execute {
-            val result = planner.next(run.goal, screen, run.history.toList())
+            val result = planner.next(run.goal, screen, run.history.toList(), conversation.contextLine(System.currentTimeMillis()))
             main.post {
                 if (!awake || !epoch.accepts(token)) return@post
                 result.fold(
@@ -909,6 +935,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     private fun completeMediaGoal(action: DirectAction.PlayMedia) {
         val provider = AppIntentRegistry.find(action.app)?.displayName ?: "your media app"
         diagnostics.record("Media goal verified for ${action.query} on $provider")
+        conversation.record("play ${action.query}", action.query, "playing on $provider", System.currentTimeMillis())
         overlay?.showResponse("Playing ${action.query} on $provider", "SIZ · COMPLETE")
         finishCommandSession()
     }

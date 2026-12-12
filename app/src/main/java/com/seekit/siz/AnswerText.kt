@@ -66,28 +66,33 @@ object AnswerText {
             headingPrefix.find(body)?.let { match -> body = body.substring(match.range.last + 1) }
             if (body.isEmpty()) continue
 
+            // One pass over every inline marker. Applying replacements after measuring bold ranges shifted the
+            // offsets and produced spans past the end of the string, which the view then rejected.
             val built = StringBuilder()
             val bold = mutableListOf<IntRange>()
             var cursor = 0
-            for (match in boldPair.findAll(body)) {
+            for (match in inline.findAll(body)) {
                 built.append(body, cursor, match.range.first)
-                val start = built.length
-                built.append(match.groupValues[1])
-                if (built.length > start) bold += start until built.length
+                val marker = match.value
+                val inner = match.groupValues.drop(1).firstOrNull { it.isNotEmpty() } ?: ""
+                if (marker.startsWith("**")) {
+                    val from = built.length
+                    built.append(inner)
+                    if (built.length > from) bold += from until built.length
+                } else {
+                    built.append(inner)
+                }
                 cursor = match.range.last + 1
             }
             built.append(body, cursor, body.length)
-
-            var text = built.toString()
-            text = inlineCode.replace(text, "$1")
-            text = italicStar.replace(text, "$1")
-            text = italicUnderscore.replace(text, "$1")
-            out += Row(text, bullet, bold)
+            out += Row(built.toString(), bullet, bold)
         }
         while (out.isNotEmpty() && out.first().text.isEmpty()) out.removeAt(0)
         while (out.isNotEmpty() && out.last().text.isEmpty()) out.removeAt(out.lastIndex)
         return out
     }
+
+    private val inline = Regex("""\*\*(.+?)\*\*|`([^`]+)`|\*([^*]+)\*|_([^_]+)_""")
 
     /** True when the text still carries something the sheet cannot draw as-is. */
     fun looksMarkedUp(raw: String): Boolean =

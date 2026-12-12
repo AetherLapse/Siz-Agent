@@ -98,13 +98,18 @@ class PlannerClient(private val context: Context) {
             (!endpoint.contains("api.deepseek.com") || apiKey.isNotBlank())
     }
 
-    fun next(goal: String, screen: String, history: List<String>): Result<PlannerDecision> = runCatching {
+    fun next(goal: String, screen: String, history: List<String>, context: String = ""): Result<PlannerDecision> = runCatching {
         val endpoint = endpoint()
         val apiKey = apiKey()
         val model = model()
         require(endpoint.startsWith("https://")) { "Use an HTTPS AI endpoint" }
 
         val userState = buildString {
+            if (context.isNotBlank()) {
+                appendLine("CONVERSATION SO FAR (earlier turns this session):")
+                appendLine(context)
+                appendLine()
+            }
             appendLine("GOAL: $goal")
             appendLine("RELEVANT COMMAND RECIPES (availability must be checked; do not invent success):")
             appendLine(SkillCatalog.contextFor(goal).ifBlank { "(none)" })
@@ -149,7 +154,7 @@ class PlannerClient(private val context: Context) {
      * Answers a factual question from search snippets. Used instead of [next] when the user asks about the
      * world (a price, a spec, the news) rather than asking Siz to do something on the phone.
      */
-    fun answer(question: String, sources: String): Result<String> = runCatching {
+    fun answer(question: String, sources: String, context: String = ""): Result<String> = runCatching {
         val endpoint = endpoint()
         val apiKey = apiKey()
         val model = model()
@@ -161,7 +166,10 @@ class PlannerClient(private val context: Context) {
             .put("temperature", 0.2)
             .put("messages", JSONArray()
                 .put(JSONObject().put("role", "system").put("content", ANSWER_PROMPT))
-                .put(JSONObject().put("role", "user").put("content", "QUESTION: $question\n\nSOURCES:\n$sources")))
+                .put(JSONObject().put("role", "user").put("content", buildString {
+                    if (context.isNotBlank()) append("CONVERSATION SO FAR:\n").append(context).append("\n\n")
+                    append("QUESTION: ").append(question).append("\n\nSOURCES:\n").append(sources)
+                })))
         if (endpoint.contains("api.deepseek.com")) {
             body.put("thinking", JSONObject().put("type", "disabled"))
         }

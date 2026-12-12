@@ -399,7 +399,9 @@ class IntentActionRouter(private val context: Context) {
         }
         val chosenId = MediaProviderPicker.pick(known.map { it.id })
         val chosen = known.firstOrNull { it.id == chosenId }
-        return chosen?.packageNames?.firstOrNull { it in handlers } ?: handlers.first()
+        // Only ever target a provider we know plays music. Guessing at whatever the system lists first is how
+        // 0.9.8 ended up opening a stub activity, showing no chooser, and playing nothing.
+        return chosen?.packageNames?.firstOrNull { it in handlers }
     }
 
     private fun search(action: DirectAction.Search): DirectActionResult {

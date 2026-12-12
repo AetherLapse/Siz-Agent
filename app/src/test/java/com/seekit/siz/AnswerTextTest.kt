@@ -80,4 +80,24 @@ class AnswerTextTest {
         assertFalse(rows[0].bullet)
         assertTrue(rows[0].bold.isEmpty())
     }
+
+    @Test fun boldOffsetsSurviveInlineCodeAndItalics() {
+        // The regression that broke the card: ranges measured before stripping markers pointed past the text.
+        val rows = AnswerText.rows("**Rs. 21,999** for `8GB` and *256GB* storage")
+        assertEquals(1, rows.size)
+        assertEquals("Rs. 21,999 for 8GB and 256GB storage", rows[0].text)
+        val span = rows[0].bold.single()
+        assertEquals("Rs. 21,999", rows[0].text.substring(span.first, span.last + 1))
+        assertTrue(span.last < rows[0].text.length)
+    }
+
+    @Test fun everyBoldRangeIsInBounds() {
+        val raw = "- **Bold** then `code` then *italic*\n- **All bold item**\nPlain **tail** end"
+        assertEquals(3, AnswerText.rows(raw).size)
+        AnswerText.rows(raw).forEach { row ->
+            row.bold.forEach { range ->
+                assertTrue("range $range outside ${row.text}", range.last < row.text.length && range.first >= 0)
+            }
+        }
+    }
 }

@@ -131,6 +131,8 @@ class SizOverlayView(
         pillContent.addView(header, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         buildInputRow()
+        inputRow.visibility = View.GONE
+        pillContent.setPadding(dp(12f).toInt(), dp(6f).toInt(), dp(12f).toInt(), dp(6f).toInt())
         pillContent.addView(inputRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         input.setOnEditorActionListener { _, _, _ -> submit(); true }
         header.setOnClickListener { setExpanded(!expanded) }
@@ -462,6 +464,12 @@ class SizOverlayView(
         if (expanded == value) return
         expanded = value
         inputRow.visibility = if (value) View.VISIBLE else View.GONE
+        // The glass captures its backdrop at the size it is measured with. A wrap_content surface that grows
+        // with the text row left the lower half of the panel unglassed, which is the seam visible on device.
+        pillPanel.layoutParams = (pillPanel.layoutParams as LayoutParams).apply {
+            height = dp(if (value) 128f else 72f).toInt()
+        }
+        pillPanel.requestLayout()
         onFocusChanged(value)
         if (value) {
             input.requestFocus()
