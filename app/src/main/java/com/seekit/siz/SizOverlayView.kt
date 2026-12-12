@@ -15,6 +15,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -47,6 +48,7 @@ class SizOverlayView(
     private val responsePanel = LiquidGlassView(context)
     private val responseContent = LinearLayout(context)
     private val pillPanel = LiquidGlassView(context)
+    private val pillGlow = GlowFrame(context)
     private val pillContent = LinearLayout(context)
     private val toggle = BeamButton(context)
     private val confirmationRow = LinearLayout(context)
@@ -105,7 +107,8 @@ class SizOverlayView(
         addView(responsePanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(10f).toInt()
         })
-        addView(pillPanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        pillGlow.addView(pillPanel, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(72f).toInt()))
+        addView(pillGlow, LayoutParams(LayoutParams.MATCH_PARENT, dp(92f).toInt()))
 
         val header = LinearLayout(context).apply {
             orientation = HORIZONTAL
@@ -133,10 +136,62 @@ class SizOverlayView(
         buildInputRow()
         inputRow.visibility = View.GONE
         pillContent.setPadding(dp(12f).toInt(), dp(6f).toInt(), dp(12f).toInt(), dp(6f).toInt())
-        pillContent.addView(inputRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        pillContent.addView(inputRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(8f).toInt()
+        })
         input.setOnEditorActionListener { _, _, _ -> submit(); true }
         header.setOnClickListener { setExpanded(!expanded) }
         contentDescription = "Siz voice status. Tap for text mode."
+    }
+
+
+    /**
+     * Soft light under the pill.
+     *
+     * Draws a radial gradient behind its child instead of a flat shadow, so the panel reads as emissive at the
+     * bottom edge — the look the flat translucent bar never had. Alpha follows the assistant's state.
+     */
+    private class GlowFrame(context: Context) : FrameLayout(context) {
+
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        private var alphaFactor = 1f
+
+        init {
+            setWillNotDraw(false)
+            clipChildren = false
+            clipToPadding = false
+        }
+
+        fun setGlowStrength(value: Float) {
+            if (alphaFactor == value) return
+            alphaFactor = value.coerceIn(0f, 1f)
+            invalidate()
+        }
+
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val radius = w * 0.55f
+            val centerY = h * 0.72f
+            paint.shader = android.graphics.RadialGradient(
+                w / 2f, centerY, radius,
+                intArrayOf(
+                    adjust(0x66B8FFD9, alphaFactor),
+                    adjust(0x33A98BFF, alphaFactor),
+                    0x00000000,
+                ),
+                floatArrayOf(0f, 0.55f, 1f),
+                android.graphics.Shader.TileMode.CLAMP,
+            )
+            canvas.drawRect(0f, 0f, w, h, paint)
+            super.onDraw(canvas)
+        }
+
+        private fun adjust(color: Int, factor: Float): Int {
+            val a = ((color ushr 24) * factor).toInt().coerceIn(0, 255)
+            return (a shl 24) or (color and 0x00FFFFFF)
+        }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -334,6 +389,19 @@ class SizOverlayView(
     fun update(state: VoiceOrbView.State, label: String) {
         orb.setState(state)
         status.text = label
+        // The halo brightens while Siz is working and settles when idle, so the panel looks alive rather than static.
+        pillGlow.setGlowStrength(
+            when (state) {
+                VoiceOrbView.State.LISTENING,
+                VoiceOrbView.State.SEARCHING,
+                VoiceOrbView.State.WORKING,
+                VoiceOrbView.State.CONNECTING,
+                VoiceOrbView.State.SOLVING,
+                VoiceOrbView.State.COMPOSING,
+                -> 1f
+                VoiceOrbView.State.BREATHING -> 0.55f
+            },
+        )
     }
 
     fun setAudioLevel(level: Float) = orb.setAudioLevel(level)
@@ -466,10 +534,14 @@ class SizOverlayView(
         inputRow.visibility = if (value) View.VISIBLE else View.GONE
         // The glass captures its backdrop at the size it is measured with. A wrap_content surface that grows
         // with the text row left the lower half of the panel unglassed, which is the seam visible on device.
-        pillPanel.layoutParams = (pillPanel.layoutParams as LayoutParams).apply {
+        pillPanel.layoutParams = (pillPanel.layoutParams as FrameLayout.LayoutParams).apply {
             height = dp(if (value) 128f else 72f).toInt()
         }
+        pillGlow.layoutParams = (pillGlow.layoutParams as LayoutParams).apply {
+            height = dp(if (value) 148f else 92f).toInt()
+        }
         pillPanel.requestLayout()
+        pillGlow.requestLayout()
         onFocusChanged(value)
         if (value) {
             input.requestFocus()

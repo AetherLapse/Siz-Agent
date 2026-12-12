@@ -76,6 +76,9 @@ class MainActivity : AppCompatActivity() {
         )
         updateSetupUi()
 
+        binding.chatButton.setOnClickListener {
+            startActivity(android.content.Intent(this, ChatActivity::class.java))
+        }
         binding.overlayButton.setOnClickListener {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         }
