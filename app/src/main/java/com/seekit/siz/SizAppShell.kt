@@ -84,29 +84,35 @@ class SizAppShell(
         // Share extra space after reserving room for the longer labels at 350dp.
         tabs.forEachIndexed { index, label ->
             val button = tabButtons[index]
-            // BeamButton defaults to dark text because it is normally a light mint button. Inside the dark nav
-            // that made every label nearly invisible, which is what "fucked up the UI" looked like.
+            // Back to the compact bar: icon inline with the label on one 52dp row, glyphs for Commands and
+            // Settings, the brand mark for Home, a bubble for Chat.
             button.setTextColor(0xFFEDEAF7.toInt())
-            button.text = label
-            button.textSize = 10.5f
-            button.gravity = Gravity.CENTER
             button.isAllCaps = false
-            button.setSingleLine(true)
-            button.setPadding(0, px(7), 0, px(4))
+            button.textSize = 12f
+            button.gravity = Gravity.CENTER
+            button.isSingleLine = true
+            button.setPadding(0, 0, 0, 0)
+            button.text = when (index) {
+                0 -> "⌘ $label"
+                SETTINGS -> "⚙ $label"
+                else -> label
+            }
             val icon = when (index) {
-                0 -> R.drawable.ic_tab_commands
                 CHAT -> R.drawable.ic_tab_chat
                 HOME -> R.drawable.siz_brand_logo
-                else -> R.drawable.ic_tab_settings
+                else -> null
             }
-            val drawable = ContextCompat.getDrawable(context, icon)?.mutate()
-            drawable?.setBounds(0, 0, px(21), px(21))
-            button.setCompoundDrawablesRelative(null, drawable, null, null)
-            button.compoundDrawablePadding = px(1)
+            if (icon != null) {
+                val drawable = ContextCompat.getDrawable(context, icon)?.mutate()
+                drawable?.setBounds(0, 0, px(22), px(22))
+                button.setCompoundDrawablesRelative(drawable, null, null, null)
+                button.compoundDrawablePadding = px(4)
+            }
             button.contentDescription = "$label tab"
             button.setOnClickListener { select(index) }
-            // Equal quarters: four fixed widths plus the glyphs overflowed a 350dp screen and clipped the labels.
-            nav.addView(button, LinearLayout.LayoutParams(0, px(58), 1f))
+            nav.addView(button, LinearLayout.LayoutParams(0, px(52), 1f).apply {
+                if (index > 0) marginStart = px(5)
+            })
         }
         root.addView(nav, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             .apply { setMargins(px(16), px(5), px(16), px(8)) })
