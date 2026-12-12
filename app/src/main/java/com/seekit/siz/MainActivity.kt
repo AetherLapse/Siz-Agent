@@ -35,7 +35,7 @@ class MainActivity : AppCompatActivity() {
         }
         binding = ActivityMainBinding.inflate(layoutInflater)
         binding.versionLabel.text = "v${packageManager.getPackageInfo(packageName, 0).versionName}"
-        shell = SizAppShell(this, binding)
+        shell = SizAppShell(this, binding, savedInstanceState)
         shell.addPermissionControl("Allow contacts and calling", "For confirmed direct calls to a uniquely matched saved contact. Android may still ask which SIM to use.") {
             permissions.launch(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.READ_PHONE_STATE))
         }
@@ -51,10 +51,16 @@ class MainActivity : AppCompatActivity() {
         setContentView(shell.root)
         ViewCompat.setOnApplyWindowInsetsListener(shell.root) { view, insets ->
             val safeArea = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime()
             )
             val density = resources.displayMetrics.density
-            view.updatePadding(top = safeArea.top + (10 * density).toInt(), bottom = safeArea.bottom + (6 * density).toInt())
+            view.updatePadding(
+                left = safeArea.left,
+                top = safeArea.top + (10 * density).toInt(),
+                right = safeArea.right,
+                bottom = safeArea.bottom + (6 * density).toInt(),
+            )
             insets
         }
         ViewCompat.requestApplyInsets(shell.root)
@@ -76,9 +82,6 @@ class MainActivity : AppCompatActivity() {
         )
         updateSetupUi()
 
-        binding.chatButton.setOnClickListener {
-            startActivity(Intent(this, ChatListActivity::class.java))
-        }
         binding.overlayButton.setOnClickListener {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         }
@@ -198,6 +201,11 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (::binding.isInitialized) updateSetupUi()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        shell.saveState(outState)
+        super.onSaveInstanceState(outState)
     }
 
     private fun requestRuntimePermissions() {

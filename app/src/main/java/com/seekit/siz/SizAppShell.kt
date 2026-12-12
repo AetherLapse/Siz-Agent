@@ -1,19 +1,25 @@
 package com.seekit.siz
 
-import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
+import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.seekit.siz.databinding.ActivityMainBinding
 
 /** Reuse existing bound controls; home is the initial tab. */
-class SizAppShell(private val context: Context, private val binding: ActivityMainBinding) {
+class SizAppShell(
+    private val context: AppCompatActivity,
+    private val binding: ActivityMainBinding,
+    savedState: Bundle?,
+) {
     private val density = context.resources.displayMetrics.density
     private fun px(value: Int) = (value * density).toInt()
     val root = LinearLayout(context).apply {
@@ -22,12 +28,21 @@ class SizAppShell(private val context: Context, private val binding: ActivityMai
     }
     private val body = FrameLayout(context)
     private val nav = GlassPanelLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-    private val pages = Array(3) { scrollPage() }
-    private val tabs = arrayOf("Commands", "Home", "Settings")
-    private val tabButtons = Array(3) { BeamButton(context) }
+    private var selectedTab = HOME
+    private val chatBack: OnBackPressedCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            chat.showList()
+        }
+    }
+    private val chat: ChatPage = ChatPage(context, savedState) { threadOpen ->
+        chatBack.isEnabled = selectedTab == CHAT && threadOpen
+    }
+    private val pages = arrayOf(scrollPage(), chat, scrollPage(), scrollPage())
+    private val tabs = arrayOf("Commands", "Chat", "Home", "Settings")
+    private val tabButtons = Array(tabs.size) { BeamButton(context) }
 
     fun addPermissionControl(label: String, explanation: String, onClick: () -> Unit) {
-        val settings = pages[2].getChildAt(0) as LinearLayout
+        val settings = pages[SETTINGS].getChildAt(0) as LinearLayout
         val card = GlassPanelLayout(context)
         card.addView(TextView(context).apply {
             text = explanation
@@ -47,7 +62,7 @@ class SizAppShell(private val context: Context, private val binding: ActivityMai
         root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         pages.forEach { body.addView(it) }
 
-        val home = pages[1].getChildAt(0) as LinearLayout
+        val home = pages[HOME].getChildAt(0) as LinearLayout
         move(binding.heroOrb.parent as View, home)
         val controls = GlassPanelLayout(context)
         move(binding.startButton, controls)
@@ -55,7 +70,7 @@ class SizAppShell(private val context: Context, private val binding: ActivityMai
         home.addView(controls, gap())
         move(binding.statusText, home)
 
-        val settings = pages[2].getChildAt(0) as LinearLayout
+        val settings = pages[SETTINGS].getChildAt(0) as LinearLayout
         settings.addView(section("PERMISSIONS"))
         move(binding.overlayButton.parent as View, settings)
         move(binding.batteryButton.parent as View, settings)
@@ -65,26 +80,39 @@ class SizAppShell(private val context: Context, private val binding: ActivityMai
         move(binding.apiKeyInput.parent as View, settings)
 
         buildCommands(pages[0].getChildAt(0) as LinearLayout)
+        // Share extra space after reserving room for the longer labels at 350dp.
+        val tabWidths = intArrayOf(80, 58, 63, 66)
         tabs.forEachIndexed { index, label ->
-            val icon = if (index == 0) "⌘" else if (index == 2) "⚙" else ""
             val button = tabButtons[index]
-            button.text = if (index == 1) label else "$icon  $label"
-            if (index == 1) {
-                val logo = ContextCompat.getDrawable(context, R.drawable.siz_brand_logo)?.mutate()
-                logo?.setBounds(0, 0, px(23), px(23))
-                button.setCompoundDrawables(logo, null, null, null)
+            button.text = when (index) {
+                0 -> "⌘ $label"
+                SETTINGS -> "⚙ $label"
+                else -> label
+            }
+            val icon = when (index) {
+                CHAT -> R.drawable.ic_tab_chat
+                HOME -> R.drawable.siz_brand_logo
+                else -> null
+            }
+            if (icon != null) {
+                val drawable = ContextCompat.getDrawable(context, icon)?.mutate()
+                drawable?.setBounds(0, 0, px(23), px(23))
+                button.setCompoundDrawablesRelative(drawable, null, null, null)
                 button.compoundDrawablePadding = px(5)
             }
+            button.setPaddingRelative(if (icon == null) 0 else px(2), 0, 0, 0)
+            button.setSingleLine()
             button.textSize = 12f
-            button.contentDescription = "$label tab"
             button.setOnClickListener { select(index) }
-            nav.addView(button, LinearLayout.LayoutParams(0, px(52), 1f).apply {
+            nav.addView(button, LinearLayout.LayoutParams(px(tabWidths[index]), px(52), 1f).apply {
                 if (index > 0) marginStart = px(5)
             })
         }
         root.addView(nav, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             .apply { setMargins(px(16), px(5), px(16), px(8)) })
-        select(1)
+        context.onBackPressedDispatcher.addCallback(context, chatBack)
+        context.lifecycle.addObserver(chat)
+        select(savedState?.getInt("selectedTab", HOME) ?: HOME)
     }
 
     private fun move(view: View, into: LinearLayout) {
@@ -141,10 +169,25 @@ class SizAppShell(private val context: Context, private val binding: ActivityMai
     }
 
     private fun select(index: Int) {
+        if (selectedTab == CHAT && index != CHAT) chat.hideKeyboard()
+        selectedTab = index
         pages.forEachIndexed { i, view -> view.visibility = if (i == index) View.VISIBLE else View.GONE }
+        if (index == CHAT) chat.refresh()
+        chatBack.isEnabled = index == CHAT && chat.hasOpenThread
         tabButtons.forEachIndexed { i, button ->
             button.alpha = if (i == index) 1f else .76f
             button.contentDescription = tabs[i] + " tab" + if (i == index) ", selected" else ""
         }
+    }
+
+    fun saveState(outState: Bundle) {
+        outState.putInt("selectedTab", selectedTab)
+        chat.saveState(outState)
+    }
+
+    private companion object {
+        const val CHAT = 1
+        const val HOME = 2
+        const val SETTINGS = 3
     }
 }

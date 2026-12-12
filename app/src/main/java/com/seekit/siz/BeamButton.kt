@@ -39,6 +39,11 @@ class BeamButton @JvmOverloads constructor(
         strokeCap = Paint.Cap.ROUND
     }
     private val visibleBounds = Rect()
+    var animateBeam = true
+        set(value) {
+            field = value
+            invalidate()
+        }
 
     init {
         background = null
@@ -70,7 +75,8 @@ class BeamButton @JvmOverloads constructor(
         val left = radius + dp(5f)
         val right = width - radius - dp(5f)
         val y = height - inset - dp(.8f)
-        val phase = if (ValueAnimator.areAnimatorsEnabled()) {
+        val animated = animateBeam && ValueAnimator.areAnimatorsEnabled()
+        val phase = if (animated) {
             (SystemClock.uptimeMillis() % BEAM_CYCLE_MS).toFloat() / BEAM_CYCLE_MS.toFloat()
         } else {
             .5f
@@ -98,7 +104,7 @@ class BeamButton @JvmOverloads constructor(
         canvas.drawLine(left, y, right, y, beam)
         super.onDraw(canvas)
         if (
-            ValueAnimator.areAnimatorsEnabled() && isShown &&
+            animated && isShown &&
             windowVisibility == View.VISIBLE && getGlobalVisibleRect(visibleBounds)
         ) {
             postInvalidateDelayed(50L)
