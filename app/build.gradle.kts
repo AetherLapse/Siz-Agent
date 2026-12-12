@@ -11,8 +11,8 @@ android {
         applicationId = "com.seekit.siz"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "0.9.3-beta"
+        versionCode = 23
+        versionName = "0.9.4-beta"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }
     }

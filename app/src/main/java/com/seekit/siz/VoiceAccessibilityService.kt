@@ -41,6 +41,8 @@ class VoiceAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val SNAPSHOT_CACHE_MS = 450L
+        /** Reuse a remembered tap point before walking the tree again. Set false to always re-read the UI. */
+        private const val USE_UI_MEMORY = true
         @Volatile var instance: VoiceAccessibilityService? = null
             private set
     }
@@ -224,6 +226,20 @@ class VoiceAccessibilityService : AccessibilityService() {
     private fun activateBestMatch(query: String, longPress: Boolean): Boolean {
         val normalizedQuery = normalize(query)
         if (normalizedQuery.isBlank()) return false
+        // Fast path: this label was tapped in this app moments ago, so skip the tree walk entirely.
+        if (!longPress && USE_UI_MEMORY) {
+            val activePackage = rootInActiveWindow?.packageName?.toString().orEmpty()
+            if (activePackage.isNotBlank()) {
+                val now = SystemClock.uptimeMillis()
+                UiMemory.recall(activePackage, normalizedQuery, now)?.let { remembered ->
+                    if (gestureAt(remembered.point.x, remembered.point.y, 70L)) {
+                        UiMemory.remember(activePackage, normalizedQuery, remembered.point.x, remembered.point.y, now)
+                        return true
+                    }
+                    UiMemory.forget(activePackage, normalizedQuery)
+                }
+            }
+        }
         val queryVariants = queryVariants(normalizedQuery)
         val candidates = mutableListOf<Candidate>()
         walk(rootInActiveWindow) { node ->
@@ -260,7 +276,8 @@ class VoiceAccessibilityService : AccessibilityService() {
         } ?: return false
         if (best.score < 68) return false
         val target = best.actionNode
-        return if (longPress) {
+        val targetBounds = android.graphics.Rect().also(target::getBoundsInScreen)
+        val performed = if (longPress) {
             target.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) || gestureAt(target, 700L)
         } else {
             if (target.isEditable || target.isFocusable) {
@@ -270,6 +287,18 @@ class VoiceAccessibilityService : AccessibilityService() {
                 target.performAction(AccessibilityNodeInfo.ACTION_CLICK) || clickNearestParent(target) || gestureAt(target, 70L)
             }
         }
+        // Learn the label → point pair so the next "tap <label>" skips this walk.
+        if (performed && !longPress && USE_UI_MEMORY && !targetBounds.isEmpty) {
+            val activePackage = rootInActiveWindow?.packageName?.toString().orEmpty()
+            if (activePackage.isNotBlank()) {
+                UiMemory.remember(
+                    activePackage, normalizedQuery,
+                    targetBounds.exactCenterX().toInt(), targetBounds.exactCenterY().toInt(),
+                    SystemClock.uptimeMillis(),
+                )
+            }
+        }
+        return performed
     }
 
     private fun clickNearestParent(node: AccessibilityNodeInfo): Boolean {
@@ -359,10 +388,16 @@ class VoiceAccessibilityService : AccessibilityService() {
     private fun gestureAt(node: AccessibilityNodeInfo, duration: Long): Boolean {
         val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
         if (bounds.isEmpty) return false
-        val path = Path().apply { moveTo(bounds.exactCenterX(), bounds.exactCenterY()) }
+        return gestureAt(bounds.exactCenterX(), bounds.exactCenterY(), duration)
+    }
+
+    private fun gestureAt(x: Float, y: Float, duration: Long): Boolean {
+        val path = Path().apply { moveTo(x, y) }
         return dispatchGesture(GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, duration)).build(), null, null)
     }
+
+    private fun gestureAt(x: Int, y: Int, duration: Long): Boolean = gestureAt(x.toFloat(), y.toFloat(), duration)
 
     private fun findScrollable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? = findFirst(node) { it.isScrollable }
 

@@ -255,12 +255,32 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             executeDirectGoal(text, action)
             return
         }
-        val plan = CommandParser.plan(text)
-        if (plan.isNotEmpty()) { executePlan(plan); return }
-        if (!jev.isConfigured()) {
-            if (planner.isConfigured()) startAgentPlan(text)
-            else executePlan(listOf(CommandParser.parse(text)))
-            return
+        val decision = CommandRouter.decide(text, planner.isConfigured(), jev.isConfigured())
+        if (decision.note.isNotBlank()) diagnostics.record("Route: ${decision.note}")
+        when (decision.kind) {
+            CommandRouter.Kind.ALIAS -> {
+                val extension = decision.extension
+                val command = decision.command
+                when {
+                    extension != null -> executeExtension(extension)
+                    command != null -> executePlan(listOf(command))
+                    else -> executePlan(listOf(CommandParser.parse(text)))
+                }
+                return
+            }
+            CommandRouter.Kind.PLAN -> {
+                executePlan(decision.plan)
+                return
+            }
+            CommandRouter.Kind.PLANNER -> {
+                startAgentPlan(text)
+                return
+            }
+            CommandRouter.Kind.SINGLE -> {
+                executePlan(listOf(CommandParser.parse(text)))
+                return
+            }
+            CommandRouter.Kind.JEV -> Unit // only reachable while RouterFlags.USE_JEV is true
         }
         executor.execute {
             val route = jev.route(text)

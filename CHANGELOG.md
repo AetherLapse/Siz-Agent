@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.9.4-beta — Local-first routing, Jev retired
+
+- **Jev is off.** `RouterFlags.USE_JEV = false`: no utterance is sent to the Jev classifier any more. The client
+  and `JevRoutePolicy` stay in the tree, so the decision is one constant to reverse rather than a revert.
+- **Fuzzy alias matching is now the primary action matcher.** `ActionAliases` resolves ~80 spoken forms across 20
+  canonical actions ("go back", "recent apps", "turn on the flashlight", "describe this screen") using a Dice
+  coefficient over normalised tokens, with edit distance as the fallback for slurred single words. Threshold 0.74.
+  It runs on-device in microseconds and needs no key.
+- **DeepSeek is now the secondary brain**, reached only when the alias table cannot decide: compound phrasing
+  ("and then", "after that", "while"), more than seven meaningful words, or nothing local matching at all while a
+  key exists. Short action phrases never leave the phone.
+- **`UiMemory` cuts repeated tap latency.** The accessibility tree walk in `activateBestMatch` is the slow part of
+  every tap. A label tapped in the same app within the last 60 s is now remembered as a point and tapped directly;
+  if that gesture fails the entry is dropped and the full walk runs, so a stale point costs one wasted tap, not a
+  wrong action. Entries are scoped per package and capped at 64.
+- Diagnostics now record the routing decision (`Route: alias back (1.00)`, `Route: complex phrase`) so a wrong
+  route is visible in the copied log instead of being inferred from behaviour.
+- 27 new unit tests: `ActionAliasesTest`, `CommandRouterTest`, `UiMemoryTest`. Suite is 83 tests, all passing.
+
 ## 0.7.1 — White beam controls and safe-area polish
 
 - Replaces every theme-tinted framework button with Siz's own white action
