@@ -261,6 +261,17 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         }
     }
 
+
+    /**
+     * Apps that expose a MediaBrowserService can be driven in the background (playFromSearch) without opening
+     * their UI. Recording them proves whether BitChord supports that before we build the controller path.
+     */
+    private fun mediaBrowserPackages(): List<String> = runCatching {
+        packageManager.queryIntentServices(
+            Intent(android.service.media.MediaBrowserService.SERVICE_INTERFACE), 0,
+        ).map { it.serviceInfo.packageName }.distinct().sorted()
+    }.getOrDefault(emptyList())
+
     private fun processCommand(text: String, utterance: String = text) {
         if (paused) return
         if (!awake) beginSession()
@@ -278,6 +289,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         commandFailed = false
         armSessionWatchdog()
         diagnostics.start(text)
+        diagnostics.record("Media browsers: " + mediaBrowserPackages().ifEmpty { listOf("none") }.joinToString(", "))
         diagnostics.record("Command accepted; speech recognition stopped")
         recognitionWanted = false
         recognizer?.cancel()
