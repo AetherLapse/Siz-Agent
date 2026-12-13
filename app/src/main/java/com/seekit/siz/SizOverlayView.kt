@@ -164,7 +164,10 @@ class SizOverlayView(
             bevelWidth = 26f * density
             dispersionStrength = 0.08f
             enableSensorHighlight = true
-            enableAdaptiveTint = true
+            // Adaptive tint samples the backdrop to pick light or dark glass. In an overlay there is no backdrop,
+            // so it read "dark" and painted the pill a solid charcoal over a bright wallpaper. Our tint is now
+            // the only authority.
+            enableAdaptiveTint = false
             enableDynamicBackground = true
             // No scrim: the surface is the glass, tint only. Text legibility comes from a shadow on the text
             // itself rather than a dark plate under it.
