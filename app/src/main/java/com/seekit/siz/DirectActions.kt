@@ -33,6 +33,7 @@ sealed interface DirectAction {
     data class OpenSettings(val panel: String = "settings") : DirectAction
     data class ControlMedia(val control: MediaControl) : DirectAction
     data class AdjustVolume(val control: VolumeControl) : DirectAction
+    data class Audio(val command: AudioCommand) : DirectAction
     data class CalendarEvent(val title: String) : DirectAction
     data class ShareText(val text: String) : DirectAction
     data class PlayStoreSearch(val query: String) : DirectAction
@@ -146,6 +147,7 @@ object DirectCommandParser {
             "mute", "mute volume", "mute audio" -> return DirectAction.AdjustVolume(VolumeControl.MUTE)
             "unmute", "unmute volume", "unmute audio" -> return DirectAction.AdjustVolume(VolumeControl.UNMUTE)
         }
+        AudioCommandParser.parse(text)?.let { return DirectAction.Audio(it) }
         // Route natural audio commands locally before the Jev classifier can
         // mistake them for a request to open Android Quick Settings.
         val volumeUtterance = lower.trimEnd('.', '!', '?').removeSuffix(" please").trim()
@@ -336,6 +338,7 @@ class IntentActionRouter(private val context: Context) {
         )
         is DirectAction.ControlMedia -> controlMedia(action.control)
         is DirectAction.AdjustVolume -> adjustVolume(action.control)
+        is DirectAction.Audio -> audio(action.command)
         is DirectAction.CalendarEvent -> firstLaunch(
             "Opening a calendar event for review", false, null,
             Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI).apply {
@@ -460,6 +463,52 @@ class IntentActionRouter(private val context: Context) {
                 .adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
             DirectActionResult.Launched("Music volume: $label", false)
         }.getOrElse { DirectActionResult.Unsupported("Android rejected the $label volume command") }
+    }
+
+    /**
+     * Applies an audio command by number. Percentages are converted against the stream's own maximum, so 10%
+     * means 10% of the phone's real range at whatever step resolution the device uses.
+     */
+    private fun audio(command: AudioCommand): DirectActionResult {
+        val audioManager = context.getSystemService(AudioManager::class.java)
+            ?: return DirectActionResult.Unsupported("No audio service on this device")
+        return runCatching<DirectActionResult> {
+            when (command) {
+                is AudioCommand.SetPercent -> {
+                    val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                    val index = Math.round(command.percent / 100f * max).coerceIn(0, max)
+                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, index, AudioManager.FLAG_SHOW_UI)
+                    DirectActionResult.Launched("Music volume set to ${command.percent}%", false)
+                }
+                is AudioCommand.StepPercent -> {
+                    val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                    val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    val delta = Math.round(Math.abs(command.delta) / 100f * max)
+                    val target = (if (command.delta >= 0) current + delta else current - delta).coerceIn(0, max)
+                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
+                    val shown = Math.round(target * 100f / max)
+                    DirectActionResult.Launched("Music volume ${if (command.delta >= 0) "raised" else "lowered"} to $shown%", false)
+                }
+                is AudioCommand.Mute -> {
+                    audioManager.adjustStreamVolume(
+                        AudioManager.STREAM_MUSIC,
+                        if (command.muted) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE,
+                        AudioManager.FLAG_SHOW_UI,
+                    )
+                    DirectActionResult.Launched(if (command.muted) "Music muted" else "Music unmuted", false)
+                }
+                is AudioCommand.Ringer -> {
+                    val mode = when (command.mode) {
+                        AudioCommand.RingerMode.NORMAL -> AudioManager.RINGER_MODE_NORMAL
+                        AudioCommand.RingerMode.VIBRATE -> AudioManager.RINGER_MODE_VIBRATE
+                        AudioCommand.RingerMode.SILENT -> AudioManager.RINGER_MODE_SILENT
+                    }
+                    audioManager.ringerMode = mode
+                    val label = command.mode.name.lowercase()
+                    DirectActionResult.Launched("Ringer set to $label", false)
+                }
+            }
+        }.getOrElse { DirectActionResult.Unsupported("Android rejected that audio change") }
     }
 
     private fun playStoreSearch(query: String): DirectActionResult = firstLaunch(
