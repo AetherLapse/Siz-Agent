@@ -529,9 +529,11 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     }
 
     private fun showSessionResponse(text: String, badge: String = "", role: Role = Role.ANSWER) {
-        recordEvent(role, text)
-        overlay?.showResponse(text, badge)
-        showOnLockscreen(text, badge)
+        val clean = AnswerSanitizer.usable(text)
+        if (clean != text) diagnostics.record("Stripped model plumbing from the answer")
+        recordEvent(role, clean)
+        overlay?.showResponse(clean, badge)
+        showOnLockscreen(clean, badge)
     }
 
     /**
