@@ -205,16 +205,10 @@ internal class ChatPage(
         }
         val now = System.currentTimeMillis()
         threads.forEach { thread ->
-            val glass = LiquidGlassView(context).apply {
-                cornerRadius = dp(22).toFloat()
-                material = GlassMaterial.REGULAR
-                glassTint = 0x2EFFFFFF
-                refractionHeight = dp(16).toFloat()
-                bevelWidth = dp(22).toFloat()
-                dispersionStrength = 0.06f
-                enableSensorHighlight = true
-                enableAdaptiveTint = true
-                enableDynamicBackground = true
+            val glass = GlassSurface(context).apply {
+                setCornerRadius(dp(22).toFloat())
+                setTint(0x2EFFFFFF)
+                setBackdropProvider { captureBackdrop(rootView) }
                 isFocusable = true
                 clipChildren = false
                 foreground = RippleDrawable(

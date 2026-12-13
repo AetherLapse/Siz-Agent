@@ -1,9 +1,13 @@
 package com.seekit.siz
 
+import android.app.WallpaperManager
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -15,9 +19,6 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
-import com.example.liquidglass.GlassMaterial
-import com.example.liquidglass.LiquidGlassView
 import com.seekit.siz.databinding.ActivityMainBinding
 
 /** Reuse existing bound controls; home is the initial tab. */
@@ -28,30 +29,12 @@ class SizAppShell(
 ) {
     private val density = context.resources.displayMetrics.density
     private fun px(value: Int) = (value * density).toInt()
-    // The page sits on the phone's own wallpaper, blurred, instead of a flat black fill. That is what gives the
-    // glass surfaces something to sit on - over #09090B they had nothing to refract and read as grey slabs.
     val root = FrameLayout(context)
-    private val backdrop = android.widget.ImageView(context).apply {
-        scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
-        runCatching {
-            setImageDrawable(android.app.WallpaperManager.getInstance(context).drawable)
-        }
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-            setRenderEffect(
-                android.graphics.RenderEffect.createBlurEffect(
-                    42f * context.resources.displayMetrics.density,
-                    42f * context.resources.displayMetrics.density,
-                    android.graphics.Shader.TileMode.CLAMP,
-                ),
-            )
-        }
-    }
+    private val backdrop = wallpaperBackdrop()
     private val scrim = View(context).apply { setBackgroundColor(0xB30A0A0F.toInt()) }
     private val page = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val body = FrameLayout(context)
-    // Real liquid glass for the bar, with almost no tint: the old GlassPanelLayout painted an opaque dark
-    // surface (#F02B2D33 -> #F0121318), which is the "black background" that made it read as a slab.
-    private val navGlass = LiquidGlassView(context)
+    private val navGlass = GlassSurface(context)
     private val navRow = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -116,15 +99,10 @@ class SizAppShell(
         // Icons only, no labels: four tabs at 350dp have ~72dp each, and text never fit without shrinking to
         // a size that looked wrong. The selected tab gets the white BeamButton-style pill behind its icon.
         navGlass.apply {
-            cornerRadius = px(32).toFloat()
-            material = GlassMaterial.REGULAR
-            glassTint = 0x1FFFFFFF
-            refractionHeight = px(18).toFloat()
-            bevelWidth = px(24).toFloat()
-            dispersionStrength = 0.07f
-            enableSensorHighlight = true
-            enableAdaptiveTint = true
-            enableDynamicBackground = true
+            setCornerRadius(px(32).toFloat())
+            setTint(0x1FFFFFFF)
+            setRefractionHeight(px(18).toFloat())
+            setBackdropProvider { captureBackdrop(rootView) }
             clipChildren = false
         }
         navGlass.addView(navRow, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(62), Gravity.CENTER))
@@ -156,6 +134,38 @@ class SizAppShell(
         context.onBackPressedDispatcher.addCallback(context, chatBack)
         context.lifecycle.addObserver(chat)
         select(savedState?.getInt("selectedTab", HOME) ?: HOME)
+    }
+
+    private fun wallpaperBackdrop() = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        val wallpaper = runCatching { WallpaperManager.getInstance(context).drawable }.getOrNull()
+        setImageDrawable(wallpaper)
+        if (wallpaper != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Bake the wallpaper blur into the image so drawing it into a glass capture preserves its appearance.
+            var revision = 0
+            addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                val width = right - left
+                val height = bottom - top
+                if (width <= 0 || height <= 0 || width == oldRight - oldLeft && height == oldBottom - oldTop) {
+                    return@addOnLayoutChangeListener
+                }
+                val current = ++revision
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setImageDrawable(wallpaper)
+                val snapshot = Bitmap.createBitmap(
+                    GlassMath.reducedSize(width), GlassMath.reducedSize(height), Bitmap.Config.ARGB_8888,
+                )
+                val canvas = Canvas(snapshot)
+                canvas.scale(snapshot.width.toFloat() / width, snapshot.height.toFloat() / height)
+                if (runCatching { draw(canvas) }.isFailure) return@addOnLayoutChangeListener
+                GlassBlur.request(snapshot, width, height, sigma = 42f * density) { blurred ->
+                    if (blurred != null && current == revision) {
+                        scaleType = ImageView.ScaleType.FIT_XY
+                        setImageBitmap(blurred)
+                    }
+                }
+            }
+        }
     }
 
     private fun move(view: View, into: LinearLayout) {
