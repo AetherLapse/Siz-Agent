@@ -1464,6 +1464,9 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             .addAction(0, "Turn off", turnOff)
             .setOngoing(true)
             .setSilent(true)
+            .setShowWhen(false)
+            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_MIN)
+            .setVisibility(androidx.core.app.NotificationCompat.VISIBILITY_SECRET)
             .build()
     }
 
@@ -1535,7 +1538,19 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     }
 
     private fun createChannel() {
-        if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL_ID, "Siz assistant", NotificationManager.IMPORTANCE_LOW))
+        if (Build.VERSION.SDK_INT >= 26) {
+            val manager = getSystemService(NotificationManager::class.java)
+            // The old channel stays behind with its LOW importance; unused, but deleting it avoids two entries.
+            runCatching { manager.deleteNotificationChannel("siz_listening") }
+            val channel = NotificationChannel(CHANNEL_ID, "Siz assistant", NotificationManager.IMPORTANCE_MIN).apply {
+                description = "Keeps Siz listening. Android requires this while the assistant runs."
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET
+            }
+            manager.createNotificationChannel(channel)
+        }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -1558,7 +1573,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
-        private const val CHANNEL_ID = "siz_listening"
+        private const val CHANNEL_ID = "siz_assistant_v2"
         private const val NOTIFICATION_ID = 7
         private const val ANSWER_UTTERANCE = "siz-answer"
         private const val ACTION_STOP = "com.seekit.siz.action.STOP"

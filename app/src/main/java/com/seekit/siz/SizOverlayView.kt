@@ -115,6 +115,7 @@ class SizOverlayView(
         status.apply {
             text = "Listening"
             setTextColor(Color.WHITE)
+            setShadowLayer(dp(4f), 0f, dp(1f), 0xCC000000.toInt())
             textSize = 15f
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             setPaddingRelative(contentPadding / 2, 0, contentPadding / 2, 0)
@@ -165,19 +166,8 @@ class SizOverlayView(
             enableSensorHighlight = true
             enableAdaptiveTint = true
             enableDynamicBackground = true
-            // Same material family as the app's chat cards: a light glass wash with a dark scrim inside it, so
-            // white text stays legible while the surface reads as glass rather than a black slab.
-            addView(
-                // Rounded to the same radius as the glass: a flat colour here paints square corners that
-                // stick out past the pill, which is the black edge spilling out of the panel.
-                View(context).apply {
-                    background = android.graphics.drawable.GradientDrawable().apply {
-                        setColor(SCREEN_SCRIM)
-                        cornerRadius = radius
-                    }
-                },
-                FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),
-            )
+            // No scrim: the surface is the glass, tint only. Text legibility comes from a shadow on the text
+            // itself rather than a dark plate under it.
             addView(content, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         }
 
@@ -461,6 +451,7 @@ class SizOverlayView(
         if (message.isBlank()) return
         cancelConfirmation()
         displayedText = AnswerText.plain(message)
+        responseBody.setShadowLayer(dp(5f), 0f, dp(1f), 0xCC000000.toInt())
         responseBody.textSize = 16f
         responseBody.setTextColor(textPrimary)
         responseBody.text = styledAnswer(message)
@@ -619,7 +610,6 @@ class SizOverlayView(
     private fun dp(value: Float) = value * resources.displayMetrics.density
 
     private companion object {
-        const val SCREEN_SCRIM = 0x66101116.toInt()
         const val PANEL_PADDING_DP = 12f
     }
 }
