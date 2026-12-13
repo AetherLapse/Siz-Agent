@@ -212,6 +212,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         setOverlayFocusable(false)
         updateState(VoiceOrbView.State.LISTENING, "Listening")
         updateNotification("Listening for one command")
+        showOnLockscreen("", "SIZ · LISTENING")
         restartListening(0)
     }
 
@@ -619,14 +620,18 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     private fun executeDirectGoal(goal: String, action: DirectAction) {
         // Bare "play <song>" against an app that exposes a media session (BitChord): start it in the background,
         // no UI, no planner. Any failure falls through to the intent path below.
-        if (action is DirectAction.PlayMedia && action.app == null && browserPlayback.isSupported()) {
+        if (action is DirectAction.PlayMedia && browserPlayback.isSupported()) {
+            // Named app or not, the media session is the only route that works while the phone is locked:
+            // Android blocks an app from launching another app's UI from the background behind a keyguard,
+            // which is what made Spotify answer "unlock your phone to play".
+            val preferred = AppIntentRegistry.find(action.app)?.packageNames?.firstOrNull()
             updateState(VoiceOrbView.State.CONNECTING, "Starting playback")
             overlay?.showProgress("Starting ${action.query}", append = true)
-            browserPlayback.play(action.query) { played ->
+            browserPlayback.play(action.query, preferred) { played ->
                 if (played) {
                     diagnostics.record("Played in the background via the media session")
                     recordEvent(Role.ACTION, "Playing “${action.query}” via the media session, no UI opened.")
-                    overlay?.showResponse("Playing ${action.query}", "SIZ · COMPLETE")
+                    showSessionResponse("Playing ${action.query}", "SIZ · COMPLETE", Role.ACTION)
                     finishCommandSession()
                 } else {
                     launchDirectGoal(goal, action)

@@ -26,16 +26,19 @@ class BrowserPlayback(private val context: Context) {
     fun isSupported(): Boolean = browserServices().isNotEmpty()
 
     /**
-     * Attempts background playback with the instant-play app (BitChord) if it exists.
+     * Attempts background playback. [preferredPackage] wins when the user named an app ("on Spotify");
+     * otherwise the instant-play app (BitChord) goes first, then Spotify and YouTube Music.
      * [onResult] is always called exactly once, on the main thread.
      */
-    fun play(query: String, onResult: (Boolean) -> Unit) {
-        val component = browserServices().firstOrNull { service ->
-            MediaProviderPicker.isInstantPlay(service.packageName, appLabel(service.packageName))
-        } ?: run {
-            onResult(false)
-            return
-        }
+    fun play(query: String, preferredPackage: String? = null, onResult: (Boolean) -> Unit) {
+        val services = browserServices()
+        val component = services.firstOrNull { it.packageName == preferredPackage }
+            ?: services.firstOrNull { MediaProviderPicker.isInstantPlay(it.packageName, appLabel(it.packageName)) }
+            ?: services.firstOrNull { it.packageName in KNOWN_PROVIDERS }
+            ?: run {
+                onResult(false)
+                return
+            }
 
         var finished = false
         var browser: MediaBrowser? = null
@@ -96,5 +99,7 @@ class BrowserPlayback(private val context: Context) {
 
     private companion object {
         const val TIMEOUT_MS = 5_000L
+        /** Providers whose sessions speak playFromSearch. Order matters when no app was named. */
+        val KNOWN_PROVIDERS = listOf("com.spotify.music", "com.google.android.apps.youtube.music")
     }
 }
