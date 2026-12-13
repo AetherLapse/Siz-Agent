@@ -52,6 +52,10 @@ APK lands at `app/build/outputs/apk/debug/app-debug.apk`. Copy it to `/root/siz-
    Android "Open with" chooser (every player claims it), which hides the provider and makes verification fail.
 4. **Verify playback from audio**, not from the provider's UI: `AudioManager.isMusicActive` covers players Siz
    does not know.
+4b. **Glass means `LiquidGlassView`, everywhere.** `GlassPanelLayout` is the pre-library panel and paints an
+   opaque `#F02B2D33 → #F0121318` surface — on screen that reads as a black slab, not glass. New and restyled
+   surfaces in the app shell, cards and nav use `com.example.liquidglass.LiquidGlassView`; the only exception is
+   where an opaque card is genuinely wanted.
 5. **The glass surface must be sized to its content.** A `LiquidGlassView` that grows with a child leaves the
    lower part unglassed — that seam was a shipped bug. Give panels explicit heights.
 6. **Local first.** Anything the phone can do without the network (aliases, arithmetic, media control) must not
