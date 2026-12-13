@@ -30,7 +30,7 @@ class SizAppShell(
     private fun px(value: Int) = (value * density).toInt()
     val root = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        setBackgroundColor(Color.rgb(9, 9, 11))
+        setBackgroundColor(0xA609090B.toInt())  // 65% opaque: the rest is the blurred window backdrop
     }
     private val body = FrameLayout(context)
     // Real liquid glass for the bar, with almost no tint: the old GlassPanelLayout painted an opaque dark

@@ -28,6 +28,16 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Cross-window blur is what makes the 35% transparency read as real glass rather than a washed-out
+        // dark screen. Silently skipped on builds/devices that do not support it.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            runCatching {
+                val wm = getSystemService(android.view.WindowManager::class.java)
+                if (wm != null && wm.isCrossWindowBlurEnabled) {
+                    window.setBackgroundBlurRadius((48 * resources.displayMetrics.density).toInt())
+                }
+            }
+        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             isAppearanceLightStatusBars = false

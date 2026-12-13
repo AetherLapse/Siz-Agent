@@ -5,6 +5,11 @@
         <item name="android:statusBarColor">#090A12</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:fontFamily">sans-serif</item>
+        <!-- 35% transparency with cross-window blur: the shell root is 65% opaque and the window asks the
+             system to blur whatever is behind it. -->
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
         <item name="fontFamily">sans-serif</item>
     </style>
 </resources>

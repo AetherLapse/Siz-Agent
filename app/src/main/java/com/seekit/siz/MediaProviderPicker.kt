@@ -11,6 +11,20 @@ package com.seekit.siz
  */
 object MediaProviderPicker {
 
+    /**
+     * Apps that answer a bare "play <song>" by playing the match straight away, instead of opening their own
+     * search screen and leaving the user to tap a result. Checked by app label and package name, before the
+     * generic provider order.
+     */
+    val instantPlayHints = listOf("bitchord")
+
+    /** True when this handler is one of the instant-play apps. */
+    fun isInstantPlay(packageName: String, label: String): Boolean {
+        val pkg = packageName.lowercase()
+        val name = label.lowercase()
+        return instantPlayHints.any { hint -> pkg.contains(hint) || name.contains(hint) }
+    }
+
     /** Preference order for a bare play command. Practical defaults, not permissions. */
     val preference = listOf("youtube music", "spotify", "youtube")
 

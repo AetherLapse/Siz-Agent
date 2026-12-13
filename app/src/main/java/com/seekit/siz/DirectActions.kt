@@ -394,6 +394,15 @@ class IntentActionRouter(private val context: Context) {
             context.packageManager.queryIntentActivities(intent, 0).map { it.activityInfo.packageName }.distinct()
         }.getOrDefault(emptyList())
         if (handlers.isEmpty()) return null
+        // BitChord (and any app like it) plays the match directly; Spotify and YouTube Music open a search
+        // screen and wait for a tap, which is the whole slow path the user complained about.
+        handlers.firstOrNull { packageName ->
+            runCatching {
+                val info = context.packageManager.getApplicationInfo(packageName, 0)
+                val label = context.packageManager.getApplicationLabel(info).toString()
+                MediaProviderPicker.isInstantPlay(packageName, label)
+            }.getOrDefault(false)
+        }?.let { return it }
         val known = AppIntentRegistry.profiles.filter { profile ->
             profile.packageNames.any { it in handlers } && profile.id in MediaProviderPicker.preference
         }
