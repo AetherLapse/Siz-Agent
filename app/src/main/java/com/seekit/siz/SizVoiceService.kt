@@ -1346,6 +1346,12 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     }
 
     private fun showOverlay() {
+        // A previous window that is still fading out would sit on top of the new one: remove it outright first.
+        overlay?.let { stale ->
+            runCatching { windowManager.removeView(stale) }
+            overlay = null
+            overlayParams = null
+        }
         // Capture before the overlay is added, otherwise the screenshot contains our own panel.
         VoiceAccessibilityService.instance?.captureScreenBitmap { bitmap ->
             if (bitmap == null) return@captureScreenBitmap
@@ -1415,10 +1421,16 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         overlay = null
         overlayParams = null
         if (view == null) return
-        // Collapse toward the orb before detaching, so closing looks like the pill receding rather than vanishing.
-        view.playExit {
-            runCatching { windowManager.removeView(view) }
+        var removed = false
+        val detach = {
+            if (!removed) {
+                removed = true
+                runCatching { windowManager.removeView(view) }
+            }
         }
+        // Fade out, but never rely on the animation finishing: a stalled animator must not leave a ghost window.
+        view.playExit(detach)
+        main.postDelayed(detach, 400L)
     }
 
     private fun updateState(state: VoiceOrbView.State, label: String) = overlay?.post { overlay?.update(state, label) }

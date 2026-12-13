@@ -162,6 +162,8 @@ class SizOverlayView(
 
         private val glass = GlassSurface(context)
         private var screenshot: Bitmap? = null
+        /** Crop taken while the panel is at its resting geometry; the entrance animation must not move it. */
+        private var cachedCrop: Bitmap? = null
 
         init {
             glass.setCornerRadius(radius)
@@ -176,12 +178,24 @@ class SizOverlayView(
 
         fun setScreenshot(bitmap: Bitmap?) {
             screenshot = bitmap
+            cachedCrop = null
             glass.invalidate()
             invalidate()
         }
 
+        /**
+         * Crops now, while the panel sits at its final position. Called before the entrance animation starts,
+         * because once translationY and scale are applied `getLocationOnScreen` reports the animated rectangle
+         * and the glass would sample the wrong part of the screen.
+         */
+        fun cacheCropNow() {
+            cachedCrop = cropFor(glass)
+            glass.invalidate()
+        }
+
         /** Crops the full-screen shot to this panel's current position, then scales to the glass's working size. */
         private fun cropFor(view: View): Bitmap? {
+            cachedCrop?.let { return it }
             val shot = screenshot ?: return null
             if (view.width <= 0 || view.height <= 0) return null
             val location = IntArray(2)
@@ -461,6 +475,9 @@ class SizOverlayView(
     fun playEntrance() {
         post {
             if (width == 0) return@post
+            // Freeze the backdrop crops first: after the transform is applied the screen rectangle is wrong.
+            (pillPanel as? GlassPanel)?.cacheCropNow()
+            (responsePanel as? GlassPanel)?.cacheCropNow()
             pivotX = dp(34f)
             pivotY = height.toFloat() / 2f
             translationY = dp(56f)
@@ -480,20 +497,17 @@ class SizOverlayView(
 
     /** Exit: collapse back toward the orb and drop away, then hand control to [onEnd]. */
     fun playExit(onEnd: () -> Unit) {
-        pivotX = dp(34f)
-        pivotY = height.toFloat() / 2f
+        // Fade only: moving it down pushed the pill past the window edge, where it stayed visible as a ghost
+        // until the window was removed.
+        animate().cancel()
+        translationY = 0f
+        scaleX = 1f
+        scaleY = 1f
         animate()
-            .translationY(dp(48f))
             .alpha(0f)
-            .scaleX(.7f)
-            .scaleY(.7f)
-            .setDuration(220L)
-            .setInterpolator(android.view.animation.AccelerateInterpolator(1.6f))
+            .setDuration(140L)
             .withEndAction {
-                translationY = 0f
                 alpha = 1f
-                scaleX = 1f
-                scaleY = 1f
                 onEnd()
             }
             .start()
@@ -505,6 +519,10 @@ class SizOverlayView(
     fun setScreenshot(bitmap: android.graphics.Bitmap?) {
         (responsePanel as? GlassPanel)?.setScreenshot(bitmap)
         (pillPanel as? GlassPanel)?.setScreenshot(bitmap)
+        post {
+            (responsePanel as? GlassPanel)?.cacheCropNow()
+            (pillPanel as? GlassPanel)?.cacheCropNow()
+        }
         invalidate()
     }
 
