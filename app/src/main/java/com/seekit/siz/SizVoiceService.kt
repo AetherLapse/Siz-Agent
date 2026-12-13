@@ -1346,6 +1346,11 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     }
 
     private fun showOverlay() {
+        // Capture before the overlay is added, otherwise the screenshot contains our own panel.
+        VoiceAccessibilityService.instance?.captureScreenBitmap { bitmap ->
+            if (bitmap == null) return@captureScreenBitmap
+            main.post { overlay?.setScreenshot(bitmap) }
+        }
         if (overlayDismissed || overlay != null || !Settings.canDrawOverlays(this)) return
         val view = SizOverlayView(this, onSubmit = { processCommand(it) }, onFocusChanged = ::setOverlayFocusable,
             onToggle = ::togglePaused, onDismiss = ::dismissOverlay,

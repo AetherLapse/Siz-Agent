@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -144,38 +145,56 @@ class SizOverlayView(
         contentDescription = "Siz voice status. Tap for text mode."
     }
 
+    /**
+     * The floating panel: our own GlassSurface, fed by a screenshot of whatever was on screen before the overlay
+     * appeared.
+     *
+     * An overlay window cannot sample the app behind it — that is why the library panels always fell back to a
+     * flat tint. The accessibility service takes one screenshot per session, and each panel crops its own region
+     * out of it, so the blur, saturation and rim refraction run on real pixels.
+     */
     private class GlassPanel(
         context: Context,
         private val content: View,
-        radius: Float,
-        tint: Int,
+        private val radius: Float,
+        private val tint: Int,
     ) : FrameLayout(context) {
-        private val glass = LiquidGlassView(context).apply {
-            cornerRadius = radius
-            material = GlassMaterial.CLEAR
-            // 35% transparency (65% opaque) with the library's own backdrop blur: this is the floating pill and
-            // answer card, not the app screens.
-            glassTint = tint
-            enableBackdropBlur = false
-            blurAmount = 26f * resources.displayMetrics.density
-            highQualityBlur = true
-            val density = resources.displayMetrics.density
-            refractionHeight = 22f * density
-            bevelWidth = 26f * density
-            dispersionStrength = 0.08f
-            enableSensorHighlight = true
-            // Adaptive tint samples the backdrop to pick light or dark glass. In an overlay there is no backdrop,
-            // so it read "dark" and painted the pill a solid charcoal over a bright wallpaper. Our tint is now
-            // the only authority.
-            enableAdaptiveTint = false
-            enableDynamicBackground = true
-            // No scrim: the surface is the glass, tint only. Text legibility comes from a shadow on the text
-            // itself rather than a dark plate under it.
-            addView(content, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        }
+
+        private val glass = GlassSurface(context)
+        private var screenshot: Bitmap? = null
 
         init {
+            glass.setCornerRadius(radius)
+            glass.setTint(tint)
+            glass.setSaturation(2.2f)
+            glass.setBrightness(1.35f)
+            glass.setSpecularStrength(0.9f)
+            glass.setBackdropProvider { cropFor(glass) }
+            glass.addView(content, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             addView(glass, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        }
+
+        fun setScreenshot(bitmap: Bitmap?) {
+            screenshot = bitmap
+            glass.invalidate()
+            invalidate()
+        }
+
+        /** Crops the full-screen shot to this panel's current position, then scales to the glass's working size. */
+        private fun cropFor(view: View): Bitmap? {
+            val shot = screenshot ?: return null
+            if (view.width <= 0 || view.height <= 0) return null
+            val location = IntArray(2)
+            view.getLocationOnScreen(location)
+            val x = location[0].coerceIn(0, (shot.width - 1).coerceAtLeast(0))
+            val y = location[1].coerceIn(0, (shot.height - 1).coerceAtLeast(0))
+            val width = minOf(view.width, shot.width - x)
+            val height = minOf(view.height, shot.height - y)
+            if (width <= 0 || height <= 0) return null
+            return runCatching {
+                val cropped = Bitmap.createBitmap(shot, x, y, width, height)
+                Bitmap.createScaledBitmap(cropped, GlassMath.reducedSize(width), GlassMath.reducedSize(height), true)
+            }.getOrNull()
         }
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -188,7 +207,6 @@ class SizOverlayView(
             )
         }
     }
-
 
     /**
      * Soft light under the pill.
@@ -434,6 +452,13 @@ class SizOverlayView(
     }
 
     fun setAudioLevel(level: Float) = orb.setAudioLevel(level)
+
+    /** Feeds the pre-overlay screenshot to both panels so the glass refracts the real screen. */
+    fun setScreenshot(bitmap: android.graphics.Bitmap?) {
+        (responsePanel as? GlassPanel)?.setScreenshot(bitmap)
+        (pillPanel as? GlassPanel)?.setScreenshot(bitmap)
+        invalidate()
+    }
 
     fun showProgress(message: String, append: Boolean = false) {
         if (message.isBlank()) return

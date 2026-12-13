@@ -37,6 +37,40 @@ class VoiceAccessibilityService : AccessibilityService() {
             event?.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
         ) contentRevision++
     }
+
+    /**
+     * Grabs the screen for the glass panels.
+     *
+     * The floating overlay lives in its own window and can never sample what is behind it, so the only way the
+     * pill and the answer card can show real refraction is a screenshot taken before they appear. The service is
+     * already declared with canTakeScreenshot; failure (older build, secure window, user refusal) returns null and
+     * the glass falls back to blur and tint.
+     */
+    fun captureScreenBitmap(onResult: (Bitmap?) -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            onResult(null)
+            return
+        }
+        runCatching {
+            takeScreenshot(
+                android.view.Display.DEFAULT_DISPLAY,
+                mainExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(result: ScreenshotResult) {
+                        val bitmap = runCatching {
+                            Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
+                                ?.copy(Bitmap.Config.ARGB_8888, false)
+                        }.getOrNull()
+                        runCatching { result.hardwareBuffer.close() }
+                        onResult(bitmap)
+                    }
+
+                    override fun onFailure(errorCode: Int) = onResult(null)
+                },
+            )
+        }.onFailure { onResult(null) }
+    }
+
     override fun onInterrupt() = Unit
 
     companion object {
