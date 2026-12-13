@@ -51,10 +51,10 @@ class SizOverlayView(
         overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         addView(responseContent, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
-    private val responsePanel = GlassPanel(context, responseScroll, dp(28f), 0xD818181C.toInt())
+    private val responsePanel = GlassPanel(context, responseScroll, dp(28f), 0xA618181C.toInt())
     private val pillGlow = GlowFrame(context)
     private val pillContent = LinearLayout(context)
-    private val pillPanel = GlassPanel(context, pillContent, dp(30f), 0xC81B1B1F.toInt())
+    private val pillPanel = GlassPanel(context, pillContent, dp(30f), 0xA61B1B1F.toInt())
     private val contentPadding = dp(PANEL_PADDING_DP).toInt()
     private val toggle = BeamButton(context)
     private val confirmationRow = LinearLayout(context)
@@ -152,7 +152,12 @@ class SizOverlayView(
         private val glass = LiquidGlassView(context).apply {
             cornerRadius = radius
             material = GlassMaterial.REGULAR
+            // 35% transparency (65% opaque) with the library's own backdrop blur: this is the floating pill and
+            // answer card, not the app screens.
             glassTint = tint
+            enableBackdropBlur = false
+            blurAmount = 26f * resources.displayMetrics.density
+            highQualityBlur = true
             val density = resources.displayMetrics.density
             refractionHeight = 22f * density
             bevelWidth = 26f * density
