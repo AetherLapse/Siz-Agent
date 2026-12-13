@@ -1368,6 +1368,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         runCatching { windowManager.addView(view, params) }.onSuccess {
             overlay = view; overlayParams = params
             view.setPaused(paused)
+            if (awake) view.playEntrance()
             if (!awake) view.update(VoiceOrbView.State.BREATHING, if (paused) "Paused" else "Say “Sis”")
         }
     }
@@ -1409,8 +1410,15 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     }
 
     private fun hideOverlay() {
-        overlay?.let { runCatching { windowManager.removeView(it) } }
-        overlay = null; overlayParams = null
+        val view = overlay
+        val params = overlayParams
+        overlay = null
+        overlayParams = null
+        if (view == null) return
+        // Collapse toward the orb before detaching, so closing looks like the pill receding rather than vanishing.
+        view.playExit {
+            runCatching { windowManager.removeView(view) }
+        }
     }
 
     private fun updateState(state: VoiceOrbView.State, label: String) = overlay?.post { overlay?.update(state, label) }

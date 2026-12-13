@@ -451,6 +451,54 @@ class SizOverlayView(
         )
     }
 
+
+    /**
+     * Entrance: the orb rises from the bottom edge and the panel grows out of it.
+     *
+     * The overlay used to appear fully formed, which read as a glitch on a home screen. Pivot is the orb's
+     * centre so the pill looks like it unfolds from the ball rather than scaling around its middle.
+     */
+    fun playEntrance() {
+        post {
+            if (width == 0) return@post
+            pivotX = dp(34f)
+            pivotY = height.toFloat() / 2f
+            translationY = dp(56f)
+            alpha = 0f
+            scaleX = .62f
+            scaleY = .62f
+            animate()
+                .translationY(0f)
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(360L)
+                .setInterpolator(android.view.animation.OvershootInterpolator(.85f))
+                .start()
+        }
+    }
+
+    /** Exit: collapse back toward the orb and drop away, then hand control to [onEnd]. */
+    fun playExit(onEnd: () -> Unit) {
+        pivotX = dp(34f)
+        pivotY = height.toFloat() / 2f
+        animate()
+            .translationY(dp(48f))
+            .alpha(0f)
+            .scaleX(.7f)
+            .scaleY(.7f)
+            .setDuration(220L)
+            .setInterpolator(android.view.animation.AccelerateInterpolator(1.6f))
+            .withEndAction {
+                translationY = 0f
+                alpha = 1f
+                scaleX = 1f
+                scaleY = 1f
+                onEnd()
+            }
+            .start()
+    }
+
     fun setAudioLevel(level: Float) = orb.setAudioLevel(level)
 
     /** Feeds the pre-overlay screenshot to both panels so the glass refracts the real screen. */
