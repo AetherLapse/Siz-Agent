@@ -16,6 +16,11 @@ internal object GlassMath {
 
     fun blurSigma(dp: Float, density: Float): Float = (dp * density).coerceAtLeast(1f)
 
+    fun fadeAlpha(progress: Float): Float {
+        val remaining = 1f - progress.coerceIn(0f, 1f)
+        return 1f - remaining * remaining
+    }
+
     fun reducedSize(pixels: Int): Int = (pixels / DOWNSCALE +
         if (pixels % DOWNSCALE == 0) 0 else 1).coerceAtLeast(1)
 

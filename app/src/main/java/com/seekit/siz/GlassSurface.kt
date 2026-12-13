@@ -1,13 +1,19 @@
 package com.seekit.siz
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.util.AttributeSet
 import android.view.View
 import android.view.ViewTreeObserver
+import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
+import kotlin.math.roundToInt
 
 class GlassSurface @JvmOverloads constructor(
     context: Context,
@@ -22,6 +28,13 @@ class GlassSurface @JvmOverloads constructor(
     private var provider: (() -> Bitmap?)? = null
     private var backdrop: Bitmap? = null
     private var blurred: Bitmap? = null
+    private var previousBlur: Bitmap? = null
+    private var drawnBlur: Bitmap? = null
+    private var blendBuffer: Bitmap? = null
+    private var blendBufferAlpha = -1
+    private var fadeAlpha = 1f
+    private var fadeAnimator: ValueAnimator? = null
+    private val blendPaint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD) }
     private var blurSigma: Float = defaultBlurSigma
     private var lastRequest: Source? = null
     private var sourceVersion = 0
@@ -76,18 +89,23 @@ class GlassSurface @JvmOverloads constructor(
     override fun onDetachedFromWindow() {
         viewTreeObserver.removeOnPreDrawListener(preDraw)
         capture.clear()
-        resetBackdrop()
+        resetBackdrop(clearDisplayed = true)
         super.onDetachedFromWindow()
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        renderer.draw(canvas, width, height, blurred)
+        drawnBlur = when {
+            fadeAlpha == 0f -> previousBlur
+            fadeAlpha == 1f -> blurred
+            else -> blendBackdrop()
+        }
+        renderer.draw(canvas, width, height, drawnBlur)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        resetBackdrop()
+        resetBackdrop(clearDisplayed = true)
     }
 
     private fun updateBackdrop() {
@@ -96,7 +114,10 @@ class GlassSurface @JvmOverloads constructor(
             ?: backdrop?.takeUnless { it.isRecycled }
             ?: captureBackdrop(rootView)
         if (bitmap == null) {
-            if (lastRequest != null) resetBackdrop()
+            if (lastRequest != null || blurred != null) {
+                resetBackdrop()
+                fadeToBackdrop(null)
+            }
             return
         }
         val request = Source(bitmap, bitmap.generationId, width, height)
@@ -111,17 +132,84 @@ class GlassSurface @JvmOverloads constructor(
         GlassBlur.request(bitmap, width, height, sigma = blurSigma) { result ->
             blurring = false
             if (isAttachedToWindow && version == sourceVersion && width == request.width && height == request.height) {
-                blurred = result
+                fadeToBackdrop(result)
             }
             // The next pre-draw can pick up any changes made while the worker was busy.
             if (isAttachedToWindow) invalidate()
         }
     }
 
-    private fun resetBackdrop() {
+    private fun fadeToBackdrop(result: Bitmap?) {
+        fadeAnimator?.cancel()
+        fadeAnimator = null
+        blurred = result
+        previousBlur = drawnBlur
+        // Keep the last drawn blend intact as the next fade's starting bitmap.
+        if (blendBuffer === previousBlur) blendBuffer = null
+        blendBufferAlpha = -1
+        if (previousBlur === result) {
+            fadeAlpha = 1f
+            previousBlur = null
+            blendBuffer = null
+            postInvalidateOnAnimation()
+            return
+        }
+
+        fadeAlpha = 0f
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 200L
+            interpolator = LinearInterpolator()
+            addUpdateListener { animation ->
+                fadeAlpha = GlassMath.fadeAlpha(animation.animatedFraction)
+                if (animation.animatedFraction == 1f) {
+                    fadeAnimator = null
+                    previousBlur = null
+                    blendBuffer = null
+                }
+                postInvalidateOnAnimation()
+            }
+        }
+        fadeAnimator = animator
+        animator.start()
+    }
+
+    private fun blendBackdrop(): Bitmap? {
+        val previous = previousBlur
+        val current = blurred
+        val source = current ?: previous ?: return null
+        val currentAlpha = (fadeAlpha * 255f).roundToInt()
+        if (currentAlpha == 0) return previous
+        if (currentAlpha == 255) return current
+        blendBuffer?.let { if (blendBufferAlpha == currentAlpha) return it }
+        val buffer = blendBuffer ?: Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+            .also { blendBuffer = it }
+        buffer.eraseColor(0)
+        val canvas = Canvas(buffer)
+        // Add premultiplied pixels with complementary weights to preserve backdrop opacity.
+        if (previous != null) {
+            blendPaint.alpha = 255 - currentAlpha
+            canvas.drawBitmap(previous, 0f, 0f, blendPaint)
+        }
+        if (current != null) {
+            blendPaint.alpha = currentAlpha
+            canvas.drawBitmap(current, 0f, 0f, blendPaint)
+        }
+        blendBufferAlpha = currentAlpha
+        return buffer
+    }
+
+    private fun resetBackdrop(clearDisplayed: Boolean = false) {
         sourceVersion++
         lastRequest = null
-        blurred = null
+        if (clearDisplayed) {
+            fadeAnimator?.cancel()
+            fadeAnimator = null
+            fadeAlpha = 1f
+            previousBlur = null
+            drawnBlur = null
+            blendBuffer = null
+            blurred = null
+        }
         invalidate()
     }
 

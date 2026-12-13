@@ -6,6 +6,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GlassMathTest {
+    @Test fun `fade alpha starts at zero and ends at one`() {
+        assertEquals(0f, GlassMath.fadeAlpha(0f), EPSILON)
+        assertEquals(1f, GlassMath.fadeAlpha(1f), EPSILON)
+    }
+
+    @Test fun `fade alpha increases and decelerates`() {
+        val steps = (0..10).map { GlassMath.fadeAlpha(it / 10f) }.zipWithNext { start, end -> end - start }
+        assertTrue(steps.all { it > 0f })
+        assertTrue(steps.zipWithNext().all { (earlier, later) -> earlier > later })
+    }
+
+    @Test fun `fade alpha clamps progress outside the animation range`() {
+        assertEquals(0f, GlassMath.fadeAlpha(-.5f), EPSILON)
+        assertEquals(1f, GlassMath.fadeAlpha(1.5f), EPSILON)
+    }
+
     @Test fun `distance is negative inside and positive outside`() {
         assertEquals(-30f, GlassMath.edge(60f, 30f, 120f, 60f, 12f).distance, EPSILON)
         assertEquals(0f, GlassMath.edge(60f, 0f, 120f, 60f, 12f).distance, EPSILON)

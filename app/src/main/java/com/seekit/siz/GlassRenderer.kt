@@ -36,18 +36,28 @@ internal class GlassRenderer(private val density: Float) {
     private var prepared: Parameters? = null
 
     fun draw(canvas: Canvas, width: Int, height: Int, backdrop: Bitmap?) {
-        if (width <= 0 || height <= 0) return
-        val hardwareRefraction = Build.VERSION.SDK_INT >= 33 && canvas.isHardwareAccelerated && refractionScale > 0f
-        val corner = GlassMath.cornerRadius(radius, width.toFloat(), height.toFloat())
-        val parameters = Parameters(width, height, corner, backdrop, brightness, saturation,
-            hardwareRefraction, refractionScale, refractionHeight, specularStrength > 0f)
-        if (prepared != parameters) prepare(parameters)
-
+        val corner = prepareForDraw(canvas, width, height, backdrop) ?: return
         drawLayer(canvas, corner, base)
         drawLayer(canvas, corner, saturatedRim, specularStrength, saturationFilter)
         paint.color = tint
         canvas.drawRoundRect(bounds, corner, corner, paint)
         drawLayer(canvas, corner, rim, .42f * specularStrength)
+    }
+
+    fun drawBackdrop(canvas: Canvas, width: Int, height: Int, backdrop: Bitmap?, alpha: Float) {
+        if (backdrop == null || alpha <= 0f) return
+        val corner = prepareForDraw(canvas, width, height, backdrop) ?: return
+        drawLayer(canvas, corner, base, alpha.coerceAtMost(1f))
+    }
+
+    private fun prepareForDraw(canvas: Canvas, width: Int, height: Int, backdrop: Bitmap?): Float? {
+        if (width <= 0 || height <= 0) return null
+        val hardwareRefraction = Build.VERSION.SDK_INT >= 33 && canvas.isHardwareAccelerated && refractionScale > 0f
+        val corner = GlassMath.cornerRadius(radius, width.toFloat(), height.toFloat())
+        val parameters = Parameters(width, height, corner, backdrop, backdrop?.generationId, brightness, saturation,
+            hardwareRefraction, refractionScale, refractionHeight, specularStrength > 0f)
+        if (prepared != parameters) prepare(parameters)
+        return corner
     }
 
     private fun drawLayer(
@@ -138,6 +148,7 @@ internal class GlassRenderer(private val density: Float) {
         val height: Int,
         val corner: Float,
         val backdrop: Bitmap?,
+        val backdropGeneration: Int?,
         val brightness: Float,
         val saturation: Float,
         val refract: Boolean,
