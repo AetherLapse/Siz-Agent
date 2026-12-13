@@ -168,7 +168,14 @@ class SizOverlayView(
             // Same material family as the app's chat cards: a light glass wash with a dark scrim inside it, so
             // white text stays legible while the surface reads as glass rather than a black slab.
             addView(
-                View(context).apply { setBackgroundColor(SCREEN_SCRIM) },
+                // Rounded to the same radius as the glass: a flat colour here paints square corners that
+                // stick out past the pill, which is the black edge spilling out of the panel.
+                View(context).apply {
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        setColor(SCREEN_SCRIM)
+                        cornerRadius = radius
+                    }
+                },
                 FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),
             )
             addView(content, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -612,7 +619,7 @@ class SizOverlayView(
     private fun dp(value: Float) = value * resources.displayMetrics.density
 
     private companion object {
-        const val SCREEN_SCRIM = 0x8C0E0D13.toInt()
+        const val SCREEN_SCRIM = 0x66101116.toInt()
         const val PANEL_PADDING_DP = 12f
     }
 }
