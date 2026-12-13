@@ -52,6 +52,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     private val diagnostics by lazy { SizDiagnostics(this) }
     private val localTools by lazy { LocalDeviceTools(this) }
     private val chatStore by lazy { ChatStore(this) }
+    private val browserPlayback by lazy { BrowserPlayback(this) }
     private var sessionThreadId: String? = null
     private var commandContext = ""
     private val reportedRecognitionErrors = mutableSetOf<Int>()
@@ -602,6 +603,27 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     }
 
     private fun executeDirectGoal(goal: String, action: DirectAction) {
+        // Bare "play <song>" against an app that exposes a media session (BitChord): start it in the background,
+        // no UI, no planner. Any failure falls through to the intent path below.
+        if (action is DirectAction.PlayMedia && action.app == null && browserPlayback.isSupported()) {
+            updateState(VoiceOrbView.State.CONNECTING, "Starting playback")
+            overlay?.showProgress("Starting ${action.query}", append = true)
+            browserPlayback.play(action.query) { played ->
+                if (played) {
+                    diagnostics.record("Played in the background via the media session")
+                    recordEvent(Role.ACTION, "Playing “${action.query}” via the media session, no UI opened.")
+                    overlay?.showResponse("Playing ${action.query}", "SIZ · COMPLETE")
+                    finishCommandSession()
+                } else {
+                    launchDirectGoal(goal, action)
+                }
+            }
+            return
+        }
+        executeDirectGoalByIntent(goal, action)
+    }
+
+    private fun executeDirectGoalByIntent(goal: String, action: DirectAction) {
         if (action is DirectAction.PlayMedia && isYouTube(action) && youtube.isConfigured()) {
             updateState(VoiceOrbView.State.CONNECTING, "Finding top YouTube result")
             overlay?.showProgress("Resolving the first YouTube result", append = true)
@@ -928,8 +950,11 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
 
             val provider = AppIntentRegistry.find(action.app)?.id
             if (provider !in setOf("youtube", "youtube music", "spotify")) {
-                if (planner.isConfigured()) planNext(run)
-                else finishCommandSession()
+                // BitChord and other players Siz has no recipe for start playing on their own. Listen first;
+                // only hand the screen to the planner when nothing is actually audible.
+                confirmPlayback(action) {
+                    if (planner.isConfigured()) planNext(run) else finishCommandSession()
+                }
                 return@waitForScreenReady
             }
 
