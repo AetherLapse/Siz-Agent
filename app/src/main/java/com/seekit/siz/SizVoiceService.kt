@@ -721,7 +721,11 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         val beforeScreen = currentScreenSnapshot()
         updateState(VoiceOrbView.State.WORKING, "Using direct action")
         overlay?.showProgress(describeDirectAction(action), append = true)
-        when (val result = intentRouter.execute(action)) {
+        val directResult = intentRouter.execute(action)
+        if (action is DirectAction.Audio && intentRouter.audioTrace.isNotBlank()) {
+            diagnostics.record("Audio ${intentRouter.audioTrace}")
+        }
+        when (val result = directResult) {
             is DirectActionResult.Launched -> {
                 diagnostics.record("Direct action accepted: ${result.description}")
                 overlay?.showProgress(result.description, append = true)
@@ -935,7 +939,11 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     }
 
     private fun launchAgentDirectIntent(run: AgentRun, beforeScreen: String, action: DirectAction) {
-        when (val result = intentRouter.execute(action)) {
+        val directResult = intentRouter.execute(action)
+        if (action is DirectAction.Audio && intentRouter.audioTrace.isNotBlank()) {
+            diagnostics.record("Audio ${intentRouter.audioTrace}")
+        }
+        when (val result = directResult) {
             is DirectActionResult.Launched -> {
                 diagnostics.record("Planner direct action accepted: ${result.description}")
                 run.history += "Direct intent: ${result.description} [accepted; outcome unverified]"

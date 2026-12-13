@@ -255,6 +255,10 @@ sealed interface DirectActionResult {
 }
 
 class IntentActionRouter(private val context: Context) {
+    /** Last audio attempt, kept so a silent refusal is visible instead of looking like success. */
+    var audioTrace: String = ""
+        private set
+
     internal fun playYouTubeVideo(video: YouTubeVideo): DirectActionResult {
         if (!Regex("[A-Za-z0-9_-]{6,20}").matches(video.videoId)) {
             return DirectActionResult.Unsupported("YouTube returned an invalid video ID")
@@ -469,33 +473,48 @@ class IntentActionRouter(private val context: Context) {
      * Applies an audio command by number. Percentages are converted against the stream's own maximum, so 10%
      * means 10% of the phone's real range at whatever step resolution the device uses.
      */
+    /**
+     * Applies an audio command by number, then reads the stream back.
+     *
+     * `setStreamVolume` can return without effect — Do Not Disturb, a work profile owning audio, or a device that
+     * only honours the system volume path — and the old code reported success anyway, which is exactly what the
+     * user saw: the card said 75% and the slider did not move. Every branch now verifies and falls back to
+     * stepped `adjustStreamVolume`, which is the route the hardware keys use.
+     */
     private fun audio(command: AudioCommand): DirectActionResult {
         val audioManager = context.getSystemService(AudioManager::class.java)
             ?: return DirectActionResult.Unsupported("No audio service on this device")
         return runCatching<DirectActionResult> {
+            val stream = AudioManager.STREAM_MUSIC
+            val max = audioManager.getStreamMaxVolume(stream)
             when (command) {
                 is AudioCommand.SetPercent -> {
-                    val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
                     val index = Math.round(command.percent / 100f * max).coerceIn(0, max)
-                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, index, AudioManager.FLAG_SHOW_UI)
-                    DirectActionResult.Launched("Music volume set to ${command.percent}%", false)
+                    val actual = applyIndex(audioManager, stream, index)
+                    reportAudio(audioManager, stream, index, actual)
+                    if (actual == index) DirectActionResult.Launched("Media volume set to ${percentOf(actual, max)}%", false)
+                    else DirectActionResult.Unsupported("Volume would not move past ${percentOf(actual, max)}% — check Do Not Disturb")
                 }
                 is AudioCommand.StepPercent -> {
-                    val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                    val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    val current = audioManager.getStreamVolume(stream)
                     val delta = Math.round(Math.abs(command.delta) / 100f * max)
                     val target = (if (command.delta >= 0) current + delta else current - delta).coerceIn(0, max)
-                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
-                    val shown = Math.round(target * 100f / max)
-                    DirectActionResult.Launched("Music volume ${if (command.delta >= 0) "raised" else "lowered"} to $shown%", false)
+                    val actual = applyIndex(audioManager, stream, target)
+                    reportAudio(audioManager, stream, target, actual)
+                    if (actual == target) {
+                        DirectActionResult.Launched("Media volume ${if (command.delta >= 0) "raised" else "lowered"} to ${percentOf(actual, max)}%", false)
+                    } else {
+                        DirectActionResult.Unsupported("Volume would not move past ${percentOf(actual, max)}% — check Do Not Disturb")
+                    }
                 }
                 is AudioCommand.Mute -> {
                     audioManager.adjustStreamVolume(
-                        AudioManager.STREAM_MUSIC,
+                        stream,
                         if (command.muted) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE,
                         AudioManager.FLAG_SHOW_UI,
                     )
-                    DirectActionResult.Launched(if (command.muted) "Music muted" else "Music unmuted", false)
+                    val muted = audioManager.isStreamMute(stream)
+                    DirectActionResult.Launched(if (muted) "Media muted" else "Media unmuted", false)
                 }
                 is AudioCommand.Ringer -> {
                     val mode = when (command.mode) {
@@ -503,12 +522,43 @@ class IntentActionRouter(private val context: Context) {
                         AudioCommand.RingerMode.VIBRATE -> AudioManager.RINGER_MODE_VIBRATE
                         AudioCommand.RingerMode.SILENT -> AudioManager.RINGER_MODE_SILENT
                     }
-                    audioManager.ringerMode = mode
-                    val label = command.mode.name.lowercase()
-                    DirectActionResult.Launched("Ringer set to $label", false)
+                    runCatching { audioManager.ringerMode = mode }
+                    val applied = audioManager.ringerMode
+                    if (applied == mode) DirectActionResult.Launched("Ringer set to ${command.mode.name.lowercase()}", false)
+                    else DirectActionResult.Unsupported("Android kept the ringer at ${ringerName(applied)} — Do Not Disturb may be on")
                 }
             }
         }.getOrElse { DirectActionResult.Unsupported("Android rejected that audio change") }
+    }
+
+    /** Sets the index, verifies it, and falls back to stepped adjustments the way the volume keys do. */
+    private fun applyIndex(audioManager: AudioManager, stream: Int, target: Int): Int {
+        runCatching { audioManager.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI) }
+        var current = audioManager.getStreamVolume(stream)
+        var guard = 0
+        while (current != target && guard < 40) {
+            val direction = if (current < target) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+            runCatching { audioManager.adjustStreamVolume(stream, direction, AudioManager.FLAG_SHOW_UI) }
+            val next = audioManager.getStreamVolume(stream)
+            if (next == current) break // device refuses to move any further
+            current = next
+            guard++
+        }
+        return current
+    }
+
+    private fun reportAudio(audioManager: AudioManager, stream: Int, requested: Int, actual: Int) {
+        // Surfaced in the chat transcript so a silent refusal is visible instead of looking like a success.
+        audioTrace = "requested=$requested actual=$actual max=${audioManager.getStreamMaxVolume(stream)}"
+    }
+
+    private fun percentOf(index: Int, max: Int): Int = if (max <= 0) 0 else Math.round(index * 100f / max)
+
+    private fun ringerName(mode: Int): String = when (mode) {
+        AudioManager.RINGER_MODE_NORMAL -> "normal"
+        AudioManager.RINGER_MODE_VIBRATE -> "vibrate"
+        AudioManager.RINGER_MODE_SILENT -> "silent"
+        else -> "unknown"
     }
 
     private fun playStoreSearch(query: String): DirectActionResult = firstLaunch(
