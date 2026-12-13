@@ -51,10 +51,10 @@ class SizOverlayView(
         overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         addView(responseContent, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
-    private val responsePanel = GlassPanel(context, responseScroll, dp(28f), 0xA618181C.toInt())
+    private val responsePanel = GlassPanel(context, responseScroll, dp(28f), 0x33FFFFFF)
     private val pillGlow = GlowFrame(context)
     private val pillContent = LinearLayout(context)
-    private val pillPanel = GlassPanel(context, pillContent, dp(30f), 0xA61B1B1F.toInt())
+    private val pillPanel = GlassPanel(context, pillContent, dp(30f), 0x3DFFFFFF)
     private val contentPadding = dp(PANEL_PADDING_DP).toInt()
     private val toggle = BeamButton(context)
     private val confirmationRow = LinearLayout(context)
@@ -165,6 +165,12 @@ class SizOverlayView(
             enableSensorHighlight = true
             enableAdaptiveTint = true
             enableDynamicBackground = true
+            // Same material family as the app's chat cards: a light glass wash with a dark scrim inside it, so
+            // white text stays legible while the surface reads as glass rather than a black slab.
+            addView(
+                View(context).apply { setBackgroundColor(SCREEN_SCRIM) },
+                FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),
+            )
             addView(content, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         }
 
@@ -606,6 +612,7 @@ class SizOverlayView(
     private fun dp(value: Float) = value * resources.displayMetrics.density
 
     private companion object {
+        const val SCREEN_SCRIM = 0x8C0E0D13.toInt()
         const val PANEL_PADDING_DP = 12f
     }
 }

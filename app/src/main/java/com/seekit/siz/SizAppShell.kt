@@ -28,10 +28,26 @@ class SizAppShell(
 ) {
     private val density = context.resources.displayMetrics.density
     private fun px(value: Int) = (value * density).toInt()
-    val root = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        setBackgroundColor(Color.rgb(9, 9, 11))
+    // The page sits on the phone's own wallpaper, blurred, instead of a flat black fill. That is what gives the
+    // glass surfaces something to sit on - over #09090B they had nothing to refract and read as grey slabs.
+    val root = FrameLayout(context)
+    private val backdrop = android.widget.ImageView(context).apply {
+        scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+        runCatching {
+            setImageDrawable(android.app.WallpaperManager.getInstance(context).drawable)
+        }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            setRenderEffect(
+                android.graphics.RenderEffect.createBlurEffect(
+                    42f * context.resources.displayMetrics.density,
+                    42f * context.resources.displayMetrics.density,
+                    android.graphics.Shader.TileMode.CLAMP,
+                ),
+            )
+        }
     }
+    private val scrim = View(context).apply { setBackgroundColor(0xB30A0A0F.toInt()) }
+    private val page = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val body = FrameLayout(context)
     // Real liquid glass for the bar, with almost no tint: the old GlassPanelLayout painted an opaque dark
     // surface (#F02B2D33 -> #F0121318), which is the "black background" that made it read as a slab.
@@ -73,7 +89,10 @@ class SizAppShell(
         // The logo / wordmark / version pill row is gone: it pushed every page down and told the user nothing
         // they did not already know. The pages start at the top edge now.
         runCatching { original.removeViewAt(0) }
-        root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(backdrop, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        root.addView(scrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        root.addView(page, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        page.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         pages.forEach { body.addView(it) }
 
         val home = pages[HOME].getChildAt(0) as LinearLayout
@@ -128,7 +147,7 @@ class SizAppShell(
             frame.setOnClickListener { select(index) }
             navRow.addView(frame, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         }
-        root.addView(
+        page.addView(
             navGlass,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(62 + 16)).apply {
                 setMargins(px(16), px(4), px(16), px(10))
