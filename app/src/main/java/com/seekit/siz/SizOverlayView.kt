@@ -53,7 +53,6 @@ class SizOverlayView(
         addView(responseContent, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
     private val responsePanel = GlassPanel(context, responseScroll, dp(28f), 0x26000000)
-    private val pillGlow = GlowFrame(context)
     private val pillContent = LinearLayout(context)
     private val pillPanel = GlassPanel(context, pillContent, dp(30f), 0x26000000)
     private val contentPadding = dp(PANEL_PADDING_DP).toInt()
@@ -104,9 +103,9 @@ class SizOverlayView(
         addView(responsePanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 1f).apply {
             bottomMargin = dp(10f).toInt()
         })
-        pillGlow.setPadding(0, 0, 0, contentPadding / 2)
-        pillGlow.addView(pillPanel, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        addView(pillGlow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        // No glow frame: the pill sits straight on the overlay so nothing paints between it and the screen.
+        pillPanel.setPadding(0, 0, 0, 0)
+        addView(pillPanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         val header = LinearLayout(context).apply {
             orientation = HORIZONTAL
@@ -205,55 +204,6 @@ class SizOverlayView(
                 MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY),
             )
-        }
-    }
-
-    /**
-     * Soft light under the pill.
-     *
-     * Draws a radial gradient behind its child instead of a flat shadow, so the panel reads as emissive at the
-     * bottom edge — the look the flat translucent bar never had. Alpha follows the assistant's state.
-     */
-    private class GlowFrame(context: Context) : FrameLayout(context) {
-
-        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-        private var alphaFactor = 1f
-
-        init {
-            setWillNotDraw(false)
-            clipChildren = false
-            clipToPadding = false
-        }
-
-        fun setGlowStrength(value: Float) {
-            if (alphaFactor == value) return
-            alphaFactor = value.coerceIn(0f, 1f)
-            invalidate()
-        }
-
-        override fun onDraw(canvas: android.graphics.Canvas) {
-            val w = width.toFloat()
-            val h = height.toFloat()
-            if (w <= 0f || h <= 0f) return
-            val radius = w * 0.34f
-            val centerY = h * 0.88f
-            paint.shader = android.graphics.RadialGradient(
-                w / 2f, centerY, radius,
-                intArrayOf(
-                    adjust(0x2EB8FFD9, alphaFactor),
-                    adjust(0x14A98BFF, alphaFactor),
-                    0x00000000,
-                ),
-                floatArrayOf(0f, 0.55f, 1f),
-                android.graphics.Shader.TileMode.CLAMP,
-            )
-            canvas.drawRect(0f, 0f, w, h, paint)
-            super.onDraw(canvas)
-        }
-
-        private fun adjust(color: Int, factor: Float): Int {
-            val a = ((color ushr 24) * factor).toInt().coerceIn(0, 255)
-            return (a shl 24) or (color and 0x00FFFFFF)
         }
     }
 
@@ -436,19 +386,6 @@ class SizOverlayView(
     fun update(state: VoiceOrbView.State, label: String) {
         orb.setState(state)
         status.text = label
-        // The halo brightens while Siz is working and settles when idle, so the panel looks alive rather than static.
-        pillGlow.setGlowStrength(
-            when (state) {
-                VoiceOrbView.State.LISTENING,
-                VoiceOrbView.State.SEARCHING,
-                VoiceOrbView.State.WORKING,
-                VoiceOrbView.State.CONNECTING,
-                VoiceOrbView.State.SOLVING,
-                VoiceOrbView.State.COMPOSING,
-                -> 1f
-                VoiceOrbView.State.BREATHING -> 0.55f
-            },
-        )
     }
 
     fun setAudioLevel(level: Float) = orb.setAudioLevel(level)

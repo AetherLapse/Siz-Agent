@@ -4,7 +4,7 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 
 internal object GlassMath {
-    const val DOWNSCALE = 4
+    const val DOWNSCALE = 2
     const val DEFAULT_SATURATION = 2.5f
     const val DEFAULT_BRIGHTNESS = 1.5f
     const val DEFAULT_REFRACTION_DP = 28f

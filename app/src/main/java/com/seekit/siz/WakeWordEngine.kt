@@ -90,7 +90,7 @@ class WakeWordEngine(
                         keywordsFile = "$MODEL_DIR/keywords.txt",
                         keywordsScore = 1.5f,
                         keywordsThreshold = 0.25f,
-                        numTrailingBlanks = 2,
+                        numTrailingBlanks = 0,
                     ),
                 )
             } else {
