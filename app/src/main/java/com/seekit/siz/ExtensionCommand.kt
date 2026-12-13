@@ -45,9 +45,16 @@ object ExtensionCommandParser {
             "battery", "battery level", "what's my battery", "check battery" -> ExtensionCommand.Battery
             "read notifications", "read my notifications" -> ExtensionCommand.Notifications(false)
             "summarize notifications", "summarise notifications", "summarize my notifications" -> ExtensionCommand.Notifications(true)
-            "summarize this page", "summarise this page", "summarize my screen", "summarize this screen",
-            "what's on this screen", "what is on this screen", "describe this screen", "describe this image" -> ExtensionCommand.Screen()
-            else -> null
+            else -> if (isScreenRequest(text)) ExtensionCommand.Screen() else null
         }
     }
+
+    private fun isScreenRequest(text: String): Boolean = match(
+        """[\p{P}\s]*(?:please\s+)?(?:""" +
+            """(?:summari[sz]e|describe|read|scan|explain|analyse|analys[ei]s|analyze)\s+(?:(?:my|this|the)\s+)?(?:screen|page|display|image|screenshot)|""" +
+            """what(?:\s+is|['’]s)\s+on\s+(?:(?:my|this|the)\s+)?(?:screen|display)|""" +
+            """what\s+(?:do|can)\s+you\s+see""" +
+            """)(?:\s+for\s+me)?(?:\s+please)?[\p{P}\s]*""",
+        text,
+    ) != null
 }

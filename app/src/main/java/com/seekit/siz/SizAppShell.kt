@@ -119,6 +119,7 @@ class SizAppShell(
         navGlass.apply {
             setCornerRadius(px(32).toFloat())
             setTint(0x1FFFFFFF)
+            setBlurSigma(px(14).toFloat())
             setRefractionHeight(px(18).toFloat())
             if (!GlassPrefs.sdfEnabled(context)) setRefractionScale(0f)
             setBackdropProvider { captureBackdrop(rootView) }

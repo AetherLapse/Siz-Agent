@@ -52,9 +52,9 @@ class SizOverlayView(
         overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         addView(responseContent, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
-    private val responsePanel = GlassPanel(context, responseScroll, dp(28f), 0x4D000000)
+    private val responsePanel = GlassPanel(context, responseScroll, dp(28f), 0x4D000000, blurSigma = dp(24f))
     private val pillContent = LinearLayout(context)
-    private val pillPanel = GlassPanel(context, pillContent, dp(30f), 0x4D000000)
+    private val pillPanel = GlassPanel(context, pillContent, dp(30f), 0x4D000000, blurSigma = dp(18f))
     private val contentPadding = dp(PANEL_PADDING_DP).toInt()
     private val toggle = BeamButton(context)
     private val confirmationRow = LinearLayout(context)
@@ -162,6 +162,7 @@ class SizOverlayView(
         private val content: View,
         private val radius: Float,
         private val tint: Int,
+        blurSigma: Float,
     ) : FrameLayout(context) {
 
         private val glass = GlassSurface(context)
@@ -170,6 +171,7 @@ class SizOverlayView(
         init {
             glass.setCornerRadius(radius)
             glass.setTint(tint)
+            glass.setBlurSigma(blurSigma)
             glass.setSaturation(2.2f)
             glass.setBrightness(1.35f)
             glass.setSpecularStrength(0.9f)

@@ -5,6 +5,7 @@ import kotlin.math.sqrt
 
 internal object GlassMath {
     const val DOWNSCALE = 2
+    const val DEFAULT_BLUR_SIGMA_DP = 24f
     const val DEFAULT_SATURATION = 2.5f
     const val DEFAULT_BRIGHTNESS = 1.5f
     const val DEFAULT_REFRACTION_DP = 28f
@@ -12,6 +13,8 @@ internal object GlassMath {
 
     data class Edge(val distance: Float, val normalX: Float, val normalY: Float)
     data class BoxKernel(val radius: Int, val outerWeight: Float)
+
+    fun blurSigma(dp: Float, density: Float): Float = (dp * density).coerceAtLeast(1f)
 
     fun reducedSize(pixels: Int): Int = (pixels / DOWNSCALE +
         if (pixels % DOWNSCALE == 0) 0 else 1).coerceAtLeast(1)

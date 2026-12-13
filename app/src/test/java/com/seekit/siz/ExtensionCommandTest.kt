@@ -17,8 +17,35 @@ class ExtensionCommandTest {
     @Test fun recognizesVisualAndNotificationRequestsSeparately() {
         assertEquals(ExtensionCommand.Screen("Hindi"),
             ExtensionCommandParser.parse("translate this page into Hindi"))
+        assertEquals(ExtensionCommand.Screen("French"),
+            ExtensionCommandParser.parse("translate my screen to French"))
         assertEquals(ExtensionCommand.Notifications(false), ExtensionCommandParser.parse("read notifications"))
         assertEquals(ExtensionCommand.Notifications(true), ExtensionCommandParser.parse("summarize notifications"))
+    }
+
+    @Test fun recognizesScreenRequestVariants() {
+        listOf(
+            "summarise my screen",
+            "Summarize my screen",
+            "summarise this screen.",
+            "describe my screen",
+            "what's on my screen",
+            "what is on my display",
+            "read my screen",
+            "what do you see",
+            "what can you see please",
+            "(Please scan the screenshot for me!)",
+            "explain page",
+            "analyse this display",
+            "analyze image",
+            "what’s on the display?",
+        ).forEach { phrase ->
+            assertEquals(phrase, ExtensionCommand.Screen(), ExtensionCommandParser.parse(phrase))
+        }
+    }
+
+    @Test fun leavesNonScreenSummaryUnmatched() {
+        assertNull(ExtensionCommandParser.parse("summarize this article into bullet points"))
     }
 
     @Test fun catalogStaysSparseAndItsEntriesStayUnique() {

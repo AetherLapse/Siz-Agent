@@ -71,6 +71,22 @@ class GlassMathTest {
         assertEquals((361 + scale - 1) / scale, GlassMath.reducedSize(361))
     }
 
+    @Test fun `blur sigma is unchanged at density one`() {
+        assertEquals(24f, GlassMath.blurSigma(24f, 1f), EPSILON)
+    }
+
+    @Test fun `blur sigma triples at density three`() {
+        assertEquals(72f, GlassMath.blurSigma(24f, 3f), EPSILON)
+    }
+
+    @Test fun `blur sigma is at least one pixel`() {
+        assertEquals(1f, GlassMath.blurSigma(.25f, 3f), EPSILON)
+    }
+
+    @Test fun `default blur sigma is at least twelve dp`() {
+        assertTrue(GlassMath.DEFAULT_BLUR_SIGMA_DP >= 12f)
+    }
+
     @Test fun `the rim fades inward with a top left bias`() {
         val top = GlassMath.edge(60f, 0f, 120f, 60f, 12f)
         val bottom = GlassMath.edge(60f, 60f, 120f, 60f, 12f)

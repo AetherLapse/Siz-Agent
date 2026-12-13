@@ -209,6 +209,7 @@ internal class ChatPage(
             val glass = GlassSurface(context).apply {
                 setCornerRadius(dp(22).toFloat())
                 setTint(0x2EFFFFFF)
+                setBlurSigma(dp(18).toFloat())
                 if (!sdfEnabled) setRefractionScale(0f)
                 setBackdropProvider { captureBackdrop(rootView) }
                 isFocusable = true

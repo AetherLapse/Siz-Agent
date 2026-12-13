@@ -15,12 +15,14 @@ class GlassSurface @JvmOverloads constructor(
     defStyleAttr: Int = 0,
 ) : FrameLayout(context, attrs, defStyleAttr) {
     private val density = resources.displayMetrics.density
+    private val defaultBlurSigma: Float = GlassMath.blurSigma(GlassMath.DEFAULT_BLUR_SIGMA_DP, density)
     private val renderer = GlassRenderer(density)
     private val capture = GlassBackdropCapture(this)
     private val visibleBounds = Rect()
     private var provider: (() -> Bitmap?)? = null
     private var backdrop: Bitmap? = null
     private var blurred: Bitmap? = null
+    private var blurSigma: Float = defaultBlurSigma
     private var lastRequest: Source? = null
     private var sourceVersion = 0
     private var blurring = false
@@ -47,6 +49,13 @@ class GlassSurface @JvmOverloads constructor(
 
     fun setCornerRadius(px: Float) = restyle { radius = px.nonNegative(0f) }
     fun setTint(color: Int) = restyle { tint = color }
+    fun setBlurSigma(px: Float) {
+        val sigma = px.nonNegative(defaultBlurSigma).coerceAtLeast(1f)
+        if (blurSigma == sigma) return
+        blurSigma = sigma
+        resetBackdrop()
+    }
+
     fun setSaturation(value: Float = GlassMath.DEFAULT_SATURATION) = restyle { saturation = GlassMath.saturation(value) }
     fun setBrightness(value: Float = GlassMath.DEFAULT_BRIGHTNESS) = restyle {
         brightness = value.nonNegative(GlassMath.DEFAULT_BRIGHTNESS)
@@ -99,7 +108,7 @@ class GlassSurface @JvmOverloads constructor(
         lastRequest = request
         blurring = true
         val version = sourceVersion
-        GlassBlur.request(bitmap, width, height, sigma = 1f) { result ->
+        GlassBlur.request(bitmap, width, height, sigma = blurSigma) { result ->
             blurring = false
             if (isAttachedToWindow && version == sourceVersion && width == request.width && height == request.height) {
                 blurred = result
