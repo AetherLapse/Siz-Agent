@@ -204,10 +204,12 @@ internal class ChatPage(
             return
         }
         val now = System.currentTimeMillis()
+        val sdfEnabled = GlassPrefs.sdfEnabled(context)
         threads.forEach { thread ->
             val glass = GlassSurface(context).apply {
                 setCornerRadius(dp(22).toFloat())
                 setTint(0x2EFFFFFF)
+                if (!sdfEnabled) setRefractionScale(0f)
                 setBackdropProvider { captureBackdrop(rootView) }
                 isFocusable = true
                 clipChildren = false

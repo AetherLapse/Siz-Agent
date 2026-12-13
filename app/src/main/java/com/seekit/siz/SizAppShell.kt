@@ -9,6 +9,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -16,6 +17,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
@@ -90,6 +92,22 @@ class SizAppShell(
         settings.addView(section("PERMISSIONS"))
         move(binding.overlayButton.parent as View, settings)
         move(binding.batteryButton.parent as View, settings)
+        settings.addView(section("GLASS"))
+        settings.addView(glassSwitch(
+            "SDF refraction",
+            "Lens warp along the glass rim. Refracts a screenshot of the screen behind the pill.",
+            GlassPrefs.sdfEnabled(context),
+        ) { enabled ->
+            GlassPrefs.setSdfEnabled(context, enabled)
+            if (enabled) navGlass.setRefractionScale() else navGlass.setRefractionScale(0f)
+        }, gap())
+        val liveBlurSupported = GlassPrefs.liveBlurSupported(context)
+        settings.addView(glassSwitch(
+            "Live blur behind",
+            "Real-time blur of whatever is behind the pill. Android 12+ only, and only if the ROM enables cross-window blur.",
+            GlassPrefs.liveBlurEnabled(context),
+            supported = liveBlurSupported,
+        ) { enabled -> GlassPrefs.setLiveBlurEnabled(context, enabled) }, gap())
         settings.addView(section("API KEYS"))
         move(binding.jevApiKeyInput.parent as View, settings)
         move(binding.youtubeApiKeyInput.parent as View, settings)
@@ -102,6 +120,7 @@ class SizAppShell(
             setCornerRadius(px(32).toFloat())
             setTint(0x1FFFFFFF)
             setRefractionHeight(px(18).toFloat())
+            if (!GlassPrefs.sdfEnabled(context)) setRefractionScale(0f)
             setBackdropProvider { captureBackdrop(rootView) }
             clipChildren = false
         }
@@ -193,6 +212,38 @@ class SizAppShell(
         textSize = 13f
         letterSpacing = .12f
         setPadding(px(4), px(14), 0, px(12))
+    }
+
+    private fun glassSwitch(
+        title: String,
+        explanation: String,
+        checked: Boolean,
+        supported: Boolean = true,
+        onToggle: (Boolean) -> Unit,
+    ) = GlassPanelLayout(context).apply {
+        addView(LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(context).apply {
+                text = title
+                setTextColor(Color.WHITE)
+                textSize = 16f
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(Switch(context).apply {
+                contentDescription = title
+                isEnabled = supported
+                isChecked = supported && checked
+                setOnCheckedChangeListener { _, enabled -> onToggle(enabled) }
+            })
+        })
+        val description = if (supported) explanation else "Not available on this device - $explanation"
+        addView(TextView(context).apply {
+            text = description
+            textSize = 13f
+            setTextColor(0xFFB9B6C4.toInt())
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            tooltipText = description
+        })
     }
 
     private fun buildCommands(list: LinearLayout) {

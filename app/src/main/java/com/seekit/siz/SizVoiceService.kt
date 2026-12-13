@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
 import android.app.KeyguardManager
 import android.Manifest
@@ -40,6 +41,16 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     private lateinit var windowManager: WindowManager
     private var overlay: SizOverlayView? = null
     private var overlayParams: WindowManager.LayoutParams? = null
+    private val glassPreferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        val view = overlay ?: return@OnSharedPreferenceChangeListener
+        when (key) {
+            GlassPrefs.SDF_ENABLED -> view.setSdfEnabled(GlassPrefs.sdfEnabled(this))
+            GlassPrefs.LIVE_BLUR_ENABLED -> overlayParams?.let { params ->
+                updateOverlayBlur(params)
+                windowManager.updateViewLayout(view, params)
+            }
+        }
+    }
     private var recognizer: SpeechRecognizer? = null
     private lateinit var wakeWord: WakeWordEngine
     private lateinit var tts: TextToSpeech
@@ -81,6 +92,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         super.onCreate()
         createChannel()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        GlassPrefs.preferences(this).registerOnSharedPreferenceChangeListener(glassPreferenceListener)
         if (getSharedPreferences("siz", MODE_PRIVATE).getBoolean("speakAnswers", false)) {
             tts = TextToSpeech(this, this)
         }
@@ -1365,10 +1377,27 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED,
             PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = dp(28) }
+        updateOverlayBlur(params)
         runCatching { windowManager.addView(view, params) }.onSuccess {
             overlay = view; overlayParams = params
             view.setPaused(paused)
             if (!awake) view.update(VoiceOrbView.State.BREATHING, if (paused) "Paused" else "Say “Sis”")
+        }
+    }
+
+    private fun updateOverlayBlur(params: WindowManager.LayoutParams) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val blurFlag = WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+            val applyBlur = GlassPrefs.shouldApplyLiveBlur(
+                GlassPrefs.liveBlurEnabled(this), Build.VERSION.SDK_INT, GlassPrefs.liveBlurSupported(this),
+            )
+            if (applyBlur) {
+                params.flags = params.flags or blurFlag
+                params.blurBehindRadius = dp(20)
+            } else if (params.flags and blurFlag != 0) {
+                params.flags = params.flags and blurFlag.inv()
+                params.blurBehindRadius = 0
+            }
         }
     }
 
@@ -1404,7 +1433,12 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
 
     private fun setOverlayFocusable(focusable: Boolean) {
         val view = overlay ?: return; val params = overlayParams ?: return
-        params.flags = if (focusable || (!awake && !callActive)) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        val focusFlag = if (focusable || (!awake && !callActive)) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        params.flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            focusFlag or (params.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+        } else {
+            focusFlag
+        }
         windowManager.updateViewLayout(view, params)
     }
 
@@ -1565,6 +1599,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         super.onTaskRemoved(rootIntent)
     }
     override fun onDestroy() {
+        GlassPrefs.preferences(this).unregisterOnSharedPreferenceChangeListener(glassPreferenceListener)
         if (awake) {
             recordEvent(Role.ERROR, "Voice session ended because Siz stopped.")
             diagnostics.finish("Service stopped")

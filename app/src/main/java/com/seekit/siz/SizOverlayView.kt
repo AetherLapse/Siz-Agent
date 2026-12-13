@@ -52,9 +52,9 @@ class SizOverlayView(
         overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         addView(responseContent, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
-    private val responsePanel = GlassPanel(context, responseScroll, dp(28f), 0x26000000)
+    private val responsePanel = GlassPanel(context, responseScroll, dp(28f), 0x4D000000)
     private val pillContent = LinearLayout(context)
-    private val pillPanel = GlassPanel(context, pillContent, dp(30f), 0x26000000)
+    private val pillPanel = GlassPanel(context, pillContent, dp(30f), 0x4D000000)
     private val contentPadding = dp(PANEL_PADDING_DP).toInt()
     private val toggle = BeamButton(context)
     private val confirmationRow = LinearLayout(context)
@@ -144,6 +144,11 @@ class SizOverlayView(
         contentDescription = "Siz voice status. Tap for text mode."
     }
 
+    internal fun setSdfEnabled(enabled: Boolean) {
+        pillPanel.setSdfEnabled(enabled)
+        responsePanel.setSdfEnabled(enabled)
+    }
+
     /**
      * The floating panel: our own GlassSurface, fed by a screenshot of whatever was on screen before the overlay
      * appeared.
@@ -168,9 +173,14 @@ class SizOverlayView(
             glass.setSaturation(2.2f)
             glass.setBrightness(1.35f)
             glass.setSpecularStrength(0.9f)
+            if (!GlassPrefs.sdfEnabled(context)) glass.setRefractionScale(0f)
             glass.setBackdropProvider { cropFor(glass) }
             glass.addView(content, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             addView(glass, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        }
+
+        fun setSdfEnabled(enabled: Boolean) {
+            if (enabled) glass.setRefractionScale() else glass.setRefractionScale(0f)
         }
 
         fun setScreenshot(bitmap: Bitmap?) {
