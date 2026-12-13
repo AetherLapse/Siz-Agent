@@ -31,6 +31,14 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="Siz"
         android:theme="@style/Theme.Siz">
+        <activity
+            android:name=".SizLockscreenActivity"
+            android:exported="false"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.Siz.Lockscreen" />
+
         <service
             android:name=".NotificationAccessService"
             android:exported="true"

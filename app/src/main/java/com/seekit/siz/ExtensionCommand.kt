@@ -2,7 +2,7 @@ package com.seekit.siz
 
 sealed interface ExtensionCommand {
     data class AppInfo(val app: String) : ExtensionCommand
-    data class Call(val recipient: String) : ExtensionCommand
+    data class Call(val recipient: String, val simSlot: Int? = null) : ExtensionCommand
     data class Brightness(val percent: Int) : ExtensionCommand
     data class Rotation(val enabled: Boolean) : ExtensionCommand
     data class Torch(val enabled: Boolean) : ExtensionCommand
@@ -19,7 +19,10 @@ object ExtensionCommandParser {
         match("""^(?:show|open)\s+app\s+(?:info|permissions)\s+for\s+(.+)$""", text)?.let {
             return ExtensionCommand.AppInfo(it.groupValues[1].trim())
         }
-        match("""^(?:call|phone)\s+(.+)$""", text)?.let { return ExtensionCommand.Call(it.groupValues[1].trim()) }
+        match("""^(?:call|phone)\s+(.+)$""", text)?.let {
+            val (recipient, slot) = SimSelector.split(it.groupValues[1])
+            return ExtensionCommand.Call(recipient, slot)
+        }
         match("""^(?:set\s+)?brightness(?:\s+to)?\s+(\d{1,3})\s*(?:%|percent)?$""", text)?.let {
             return it.groupValues[1].toInt().takeIf { value -> value in 1..100 }?.let { value -> ExtensionCommand.Brightness(value) }
         }

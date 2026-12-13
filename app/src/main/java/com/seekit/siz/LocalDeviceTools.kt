@@ -50,7 +50,7 @@ class LocalDeviceTools(private val context: Context) {
         }
     }
 
-    data class CallTarget(val name: String, val number: String)
+    data class CallTarget(val name: String, val number: String, val simSlot: Int? = null)
     fun resolveCall(recipient: String): CallTarget {
         check(unlocked()) { "Unlock your phone before looking up contacts." }
         check(allowed(Manifest.permission.CALL_PHONE)) { "Grant call access in Siz settings first." }
@@ -80,8 +80,40 @@ class LocalDeviceTools(private val context: Context) {
 
     fun call(target: CallTarget): String {
         check(unlocked() && allowed(Manifest.permission.CALL_PHONE)) { "Unlock your phone and grant call access first." }
-        // Android handles SIM selection, emergency-number restrictions and Telecom UI.
-        context.startActivity(Intent(Intent.ACTION_CALL, Uri.fromParts("tel", target.number, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        return "Call request sent for ${target.name}. Choose a SIM if Android asks."
+        val uri = Uri.fromParts("tel", target.number, null)
+
+        // An explicit SIM is a routing instruction: place the call on that phone account instead of letting
+        // Android raise its own "which SIM?" prompt.
+        if (target.simSlot != null) {
+            val handle = phoneAccountForSlot(target.simSlot)
+            if (handle != null) {
+                val extras = android.os.Bundle().apply {
+                    putParcelable(android.telecom.TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
+                }
+                runCatching { telecom().placeCall(uri, extras) }.onSuccess {
+                    return "Calling ${target.name} on SIM ${target.simSlot + 1}."
+                }
+            }
+        }
+        context.startActivity(Intent(Intent.ACTION_CALL, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return if (target.simSlot != null) {
+            "Android could not route to SIM ${target.simSlot + 1}, so it will ask you to choose."
+        } else {
+            "Call request sent for ${target.name}. Choose a SIM if Android asks."
+        }
     }
+
+    private fun telecom(): android.telecom.TelecomManager =
+        context.getSystemService(android.telecom.TelecomManager::class.java)
+
+    private fun phoneAccountForSlot(slot: Int): android.telecom.PhoneAccountHandle? = runCatching {
+        val telephony = context.getSystemService(android.telephony.TelephonyManager::class.java) ?: return null
+        val subscriptions = context.getSystemService(android.telephony.SubscriptionManager::class.java) ?: return null
+        telecom().callCapablePhoneAccounts.firstOrNull { handle ->
+            runCatching {
+                val subscriptionId = telephony.getSubscriptionId(handle)
+                subscriptions.getActiveSubscriptionInfo(subscriptionId)?.simSlotIndex == slot
+            }.getOrDefault(false)
+        }
+    }.getOrNull()
 }

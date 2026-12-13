@@ -393,10 +393,8 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             is ExtensionCommand.Call -> {
                 val target = runCatching { localTools.resolveCall(command.recipient) }
                     .getOrElse { fail(it.message ?: "Contact unavailable"); return }
-                confirmExtension("Call ${target.name} at ${target.number}? Android may ask you to choose a SIM.") {
-                    registerCallMonitor()
-                    extensionResult(runCatching { localTools.call(target) })
-                }
+                registerCallMonitor()
+                extensionResult(runCatching { localTools.call(target.copy(simSlot = command.simSlot)) })
             }
             is ExtensionCommand.Reply -> {
                 val listener = NotificationAccessService.instance
@@ -467,9 +465,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             }
             ExtensionCommand.Battery -> extensionResult(runCatching { localTools.battery() }, Role.ANSWER)
             is ExtensionCommand.Brightness, is ExtensionCommand.Rotation, is ExtensionCommand.Torch -> {
-                confirmExtension("Apply ${command.javaClass.simpleName} change to this phone?") {
-                    extensionResult(runCatching { localTools.change(command) })
-                }
+                extensionResult(runCatching { localTools.change(command) })
             }
         }
     }
@@ -534,6 +530,24 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     private fun showSessionResponse(text: String, badge: String = "", role: Role = Role.ANSWER) {
         recordEvent(role, text)
         overlay?.showResponse(text, badge)
+        showOnLockscreen(text, badge)
+    }
+
+    /**
+     * A command spoken from the lockscreen used to run invisibly: the overlay window cannot draw over the
+     * keyguard, so the action happened and nothing appeared. A showWhenLocked activity carries the pill instead.
+     */
+    private fun showOnLockscreen(text: String, badge: String) {
+        val keyguard = getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager
+        if (!keyguard.isKeyguardLocked) return
+        runCatching {
+            startActivity(
+                Intent(this, SizLockscreenActivity::class.java)
+                    .putExtra(SizLockscreenActivity.EXTRA_TEXT, text)
+                    .putExtra(SizLockscreenActivity.EXTRA_LABEL, badge.ifBlank { "SIZ" })
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            )
+        }
     }
 
     private fun clearPendingCommand() {
@@ -1326,7 +1340,8 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         val params = WindowManager.LayoutParams(
             dp(350), WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            if (awake || callActive) WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE else 0,
+            (if (awake || callActive) WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE else 0) or
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED,
             PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = dp(28) }
         runCatching { windowManager.addView(view, params) }.onSuccess {
