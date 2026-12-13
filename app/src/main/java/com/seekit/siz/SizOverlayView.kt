@@ -52,7 +52,7 @@ class SizOverlayView(
         overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         addView(responseContent, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
-    private val responsePanel = GlassPanel(context, responseScroll, dp(28f), 0x33000000)
+    private val responsePanel = GlassPanel(context, responseScroll, dp(28f), 0x26000000)
     private val pillGlow = GlowFrame(context)
     private val pillContent = LinearLayout(context)
     private val pillPanel = GlassPanel(context, pillContent, dp(30f), 0x26000000)
@@ -162,8 +162,6 @@ class SizOverlayView(
 
         private val glass = GlassSurface(context)
         private var screenshot: Bitmap? = null
-        /** Crop taken while the panel is at its resting geometry; the entrance animation must not move it. */
-        private var cachedCrop: Bitmap? = null
 
         init {
             glass.setCornerRadius(radius)
@@ -178,24 +176,12 @@ class SizOverlayView(
 
         fun setScreenshot(bitmap: Bitmap?) {
             screenshot = bitmap
-            cachedCrop = null
             glass.invalidate()
             invalidate()
         }
 
-        /**
-         * Crops now, while the panel sits at its final position. Called before the entrance animation starts,
-         * because once translationY and scale are applied `getLocationOnScreen` reports the animated rectangle
-         * and the glass would sample the wrong part of the screen.
-         */
-        fun cacheCropNow() {
-            cachedCrop = cropFor(glass)
-            glass.invalidate()
-        }
-
         /** Crops the full-screen shot to this panel's current position, then scales to the glass's working size. */
         private fun cropFor(view: View): Bitmap? {
-            cachedCrop?.let { return it }
             val shot = screenshot ?: return null
             if (view.width <= 0 || view.height <= 0) return null
             val location = IntArray(2)
@@ -465,64 +451,12 @@ class SizOverlayView(
         )
     }
 
-
-    /**
-     * Entrance: the orb rises from the bottom edge and the panel grows out of it.
-     *
-     * The overlay used to appear fully formed, which read as a glitch on a home screen. Pivot is the orb's
-     * centre so the pill looks like it unfolds from the ball rather than scaling around its middle.
-     */
-    fun playEntrance() {
-        post {
-            if (width == 0) return@post
-            // Freeze the backdrop crops first: after the transform is applied the screen rectangle is wrong.
-            (pillPanel as? GlassPanel)?.cacheCropNow()
-            (responsePanel as? GlassPanel)?.cacheCropNow()
-            pivotX = dp(34f)
-            pivotY = height.toFloat() / 2f
-            translationY = dp(56f)
-            alpha = 0f
-            scaleX = .62f
-            scaleY = .62f
-            animate()
-                .translationY(0f)
-                .alpha(1f)
-                .scaleX(1f)
-                .scaleY(1f)
-                .setDuration(360L)
-                .setInterpolator(android.view.animation.OvershootInterpolator(.85f))
-                .start()
-        }
-    }
-
-    /** Exit: collapse back toward the orb and drop away, then hand control to [onEnd]. */
-    fun playExit(onEnd: () -> Unit) {
-        // Fade only: moving it down pushed the pill past the window edge, where it stayed visible as a ghost
-        // until the window was removed.
-        animate().cancel()
-        translationY = 0f
-        scaleX = 1f
-        scaleY = 1f
-        animate()
-            .alpha(0f)
-            .setDuration(140L)
-            .withEndAction {
-                alpha = 1f
-                onEnd()
-            }
-            .start()
-    }
-
     fun setAudioLevel(level: Float) = orb.setAudioLevel(level)
 
     /** Feeds the pre-overlay screenshot to both panels so the glass refracts the real screen. */
     fun setScreenshot(bitmap: android.graphics.Bitmap?) {
         (responsePanel as? GlassPanel)?.setScreenshot(bitmap)
         (pillPanel as? GlassPanel)?.setScreenshot(bitmap)
-        post {
-            (responsePanel as? GlassPanel)?.cacheCropNow()
-            (pillPanel as? GlassPanel)?.cacheCropNow()
-        }
         invalidate()
     }
 

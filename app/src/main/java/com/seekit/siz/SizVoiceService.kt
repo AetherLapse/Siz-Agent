@@ -1346,32 +1346,11 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     }
 
     private fun showOverlay() {
-        // A previous window that is still fading out would be inside the screenshot: remove it outright first.
-        overlay?.let { stale ->
-            runCatching { windowManager.removeView(stale) }
-            overlay = null
-            overlayParams = null
+        // Capture before the overlay is added, otherwise the screenshot contains our own panel.
+        VoiceAccessibilityService.instance?.captureScreenBitmap { bitmap ->
+            if (bitmap == null) return@captureScreenBitmap
+            main.post { overlay?.setScreenshot(bitmap) }
         }
-        if (overlayDismissed || overlay != null || !Settings.canDrawOverlays(this)) return
-
-        // Capture first and only then add the window: adding it first puts a half-open pill in the shot, which is
-        // what the glass was refracting. The window is built from the callback so the order is guaranteed.
-        var built = false
-        val build: (android.graphics.Bitmap?) -> Unit = { bitmap ->
-            if (!built) {
-                built = true
-                attachOverlay(bitmap)
-            }
-        }
-        val started = VoiceAccessibilityService.instance?.let { service ->
-            service.captureScreenBitmap { bitmap -> main.post { build(bitmap) } }
-            true
-        } ?: false
-        if (!started) build(null) else main.postDelayed({ build(null) }, 400L)
-    }
-
-    /** Builds and attaches the overlay window, optionally with the screenshot the glass should refract. */
-    private fun attachOverlay(bitmap: android.graphics.Bitmap?) {
         if (overlayDismissed || overlay != null || !Settings.canDrawOverlays(this)) return
         val view = SizOverlayView(this, onSubmit = { processCommand(it) }, onFocusChanged = ::setOverlayFocusable,
             onToggle = ::togglePaused, onDismiss = ::dismissOverlay,
@@ -1389,8 +1368,6 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         runCatching { windowManager.addView(view, params) }.onSuccess {
             overlay = view; overlayParams = params
             view.setPaused(paused)
-            bitmap?.let(view::setScreenshot)
-            if (awake) view.playEntrance()
             if (!awake) view.update(VoiceOrbView.State.BREATHING, if (paused) "Paused" else "Say “Sis”")
         }
     }
@@ -1432,21 +1409,8 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     }
 
     private fun hideOverlay() {
-        val view = overlay
-        val params = overlayParams
-        overlay = null
-        overlayParams = null
-        if (view == null) return
-        var removed = false
-        val detach = {
-            if (!removed) {
-                removed = true
-                runCatching { windowManager.removeView(view) }
-            }
-        }
-        // Fade out, but never rely on the animation finishing: a stalled animator must not leave a ghost window.
-        view.playExit(detach)
-        main.postDelayed(detach, 400L)
+        overlay?.let { runCatching { windowManager.removeView(it) } }
+        overlay = null; overlayParams = null
     }
 
     private fun updateState(state: VoiceOrbView.State, label: String) = overlay?.post { overlay?.update(state, label) }

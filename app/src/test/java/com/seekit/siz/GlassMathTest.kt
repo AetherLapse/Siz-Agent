@@ -62,13 +62,12 @@ class GlassMathTest {
         assertEquals(2.5f, GlassMath.saturation(Float.NaN), EPSILON)
     }
 
-    @Test fun `reduced size rounds up and never yields an empty bitmap`() {
-        val scale = GlassMath.DOWNSCALE
-        assertEquals(1, GlassMath.reducedSize(0))
+    @Test fun `quarter scale rounds up and never yields an empty bitmap`() {
         assertEquals(1, GlassMath.reducedSize(1))
-        assertEquals(1, GlassMath.reducedSize(scale))
-        assertEquals(2, GlassMath.reducedSize(scale + 1))
-        assertEquals((361 + scale - 1) / scale, GlassMath.reducedSize(361))
+        assertEquals(1, GlassMath.reducedSize(4))
+        assertEquals(2, GlassMath.reducedSize(5))
+        assertEquals(91, GlassMath.reducedSize(361))
+        assertEquals(1, GlassMath.reducedSize(0))
     }
 
     @Test fun `the rim fades inward with a top left bias`() {
