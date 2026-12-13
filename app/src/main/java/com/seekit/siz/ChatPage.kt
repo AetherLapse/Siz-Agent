@@ -25,6 +25,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.example.liquidglass.GlassMaterial
+import com.example.liquidglass.LiquidGlassView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -203,13 +205,25 @@ internal class ChatPage(
         }
         val now = System.currentTimeMillis()
         threads.forEach { thread ->
-            val card = GlassPanelLayout(context).apply {
+            val glass = LiquidGlassView(context).apply {
+                cornerRadius = dp(22).toFloat()
+                material = GlassMaterial.REGULAR
+                glassTint = 0x2EFFFFFF
+                refractionHeight = dp(16).toFloat()
+                bevelWidth = dp(22).toFloat()
+                dispersionStrength = 0.06f
+                enableSensorHighlight = true
+                enableAdaptiveTint = true
+                enableDynamicBackground = true
                 isFocusable = true
+                clipChildren = false
                 foreground = RippleDrawable(
                     ColorStateList.valueOf(0x22FFFFFF), null, rounded(0xFFFFFFFF.toInt(), 22),
                 )
                 setOnClickListener { openThread(thread.id) }
             }
+            val card = column().apply { setPadding(dp(16), dp(13), dp(16), dp(13)) }
+            glass.addView(card, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             val heading = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
             heading.addView(singleLine(thread.title, 15f).apply {
                 setTypeface(typeface, Typeface.BOLD)
@@ -220,7 +234,7 @@ internal class ChatPage(
             card.addView(singleLine(ChatThreads.preview(thread), 12f, MUTED).apply {
                 setPadding(0, dp(4), 0, 0)
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            rows.addView(card, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(13) })
+            rows.addView(glass, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(13) })
         }
     }
 
@@ -239,15 +253,27 @@ internal class ChatPage(
         addView(scroll, weightedHeight())
         addView(status, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
-        val composer = GlassPanelLayout(context).apply {
-            useOverlayGlass()
+        val composerGlass = LiquidGlassView(context).apply {
+            cornerRadius = dp(28).toFloat()
+            material = GlassMaterial.REGULAR
+            glassTint = 0x2AFFFFFF
+            refractionHeight = dp(14).toFloat()
+            bevelWidth = dp(20).toFloat()
+            dispersionStrength = 0.06f
+            enableSensorHighlight = true
+            enableAdaptiveTint = true
+            enableDynamicBackground = true
+            clipChildren = false
+        }
+        val composer = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(5), dp(5), dp(5))
+            setPadding(dp(14), dp(6), dp(6), dp(6))
         }
         composer.addView(input, LinearLayout.LayoutParams(0, dp(44), 1f))
         composer.addView(send, LinearLayout.LayoutParams(dp(44), dp(44)))
-        addView(composer, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+        composerGlass.addView(composer, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        addView(composerGlass, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
     }
 
     private fun sendMessage() {
@@ -387,7 +413,13 @@ internal class ChatPage(
         }
         stack.addView(label(message.text, if (error) 13f else 15f, textColor).apply {
             setLineSpacing(dp(3).toFloat(), 1f)
-            background = rounded(bubbleColor, 20)
+            background = if (fromUser || error) rounded(bubbleColor, 20) else GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xF22A2938.toInt(), 0xF21B1A24.toInt()),
+            ).apply {
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), 0x33FFFFFF)
+            }
             val vertical = dp(if (error) 8 else 11)
             setPadding(dp(14), vertical, dp(14), vertical)
         })

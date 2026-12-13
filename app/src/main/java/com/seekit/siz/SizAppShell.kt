@@ -70,9 +70,9 @@ class SizAppShell(
 
     init {
         val original = binding.root.getChildAt(0) as LinearLayout
-        val header = original.getChildAt(0)
-        move(header, root)
-        header.setPadding(px(20), px(8), px(20), px(4))
+        // The logo / wordmark / version pill row is gone: it pushed every page down and told the user nothing
+        // they did not already know. The pages start at the top edge now.
+        runCatching { original.removeViewAt(0) }
         root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         pages.forEach { body.addView(it) }
 
@@ -108,7 +108,7 @@ class SizAppShell(
             enableDynamicBackground = true
             clipChildren = false
         }
-        navGlass.addView(navRow, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(56), Gravity.CENTER))
+        navGlass.addView(navRow, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(62), Gravity.CENTER))
         tabs.forEachIndexed { index, label ->
             val frame = tabFrames[index]
             frame.contentDescription = "$label tab"
@@ -124,13 +124,13 @@ class SizAppShell(
                 imageTintList = ColorStateList.valueOf(TAB_ICON_IDLE)
                 scaleType = ImageView.ScaleType.FIT_CENTER
             }
-            frame.addView(icon, FrameLayout.LayoutParams(px(24), px(24), Gravity.CENTER))
+            frame.addView(icon, FrameLayout.LayoutParams(px(29), px(29), Gravity.CENTER))
             frame.setOnClickListener { select(index) }
             navRow.addView(frame, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         }
         root.addView(
             navGlass,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(56 + 16)).apply {
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(62 + 16)).apply {
                 setMargins(px(16), px(4), px(16), px(10))
             },
         )
@@ -203,7 +203,7 @@ class SizAppShell(
             frame.background = if (active) {
                 GradientDrawable().apply {
                     setColor(0xFFFAFAFC.toInt())
-                    cornerRadius = px(22).toFloat()
+                    cornerRadius = px(26).toFloat()
                 }
             } else null
             tabIcons[i].imageTintList = ColorStateList.valueOf(if (active) TAB_ICON_ACTIVE else TAB_ICON_IDLE)
