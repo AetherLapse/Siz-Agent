@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -13,6 +14,7 @@ import android.os.Build
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -99,8 +101,9 @@ class SizOverlayView(
         }
 
         buildAnswerSheet()
-        // The sheet absorbs any height lost to the window limit, leaving room for the pill.
-        addView(responsePanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 1f).apply {
+        // No weight: this used to take every pixel the window had, so a visible-but-empty sheet turned into a
+        // full-screen slab of blurred glass behind the pill. Size to content, and cap the body instead.
+        addView(responsePanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(10f).toInt()
         })
         // No glow frame: the pill sits straight on the overlay so nothing paints between it and the screen.
@@ -159,16 +162,33 @@ class SizOverlayView(
      */
     private class GlassPanel(
         context: Context,
-        private val content: View,
+        private val content: ViewGroup,
         private val radius: Float,
         private val tint: Int,
         blurSigma: Float,
     ) : FrameLayout(context) {
 
         private val glass = GlassSurface(context)
-        private var screenshot: Bitmap? = null
 
         init {
+            // Leave the glass surface free to draw its rim. Clip the foreground at the card's viewport.
+            clipChildren = false
+            clipToPadding = false
+            glass.clipChildren = true
+            glass.clipToPadding = true
+            val foreground = object : FrameLayout(context) {
+                override fun dispatchDraw(canvas: Canvas) {
+                    val save = canvas.save()
+                    canvas.clipRect(0, 0, glass.width, glass.height)
+                    super.dispatchDraw(canvas)
+                    canvas.restoreToCount(save)
+                }
+            }.apply {
+                clipChildren = true
+                clipToPadding = true
+            }
+            content.clipChildren = true
+            content.clipToPadding = true
             glass.setCornerRadius(radius)
             glass.setTint(tint)
             glass.setBlurSigma(blurSigma)
@@ -176,8 +196,9 @@ class SizOverlayView(
             glass.setBrightness(1.35f)
             glass.setSpecularStrength(0.9f)
             if (!GlassPrefs.sdfEnabled(context)) glass.setRefractionScale(0f)
-            glass.setBackdropProvider { cropFor(glass) }
-            glass.addView(content, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            glass.setScreenshotBackdrop(null)
+            foreground.addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            glass.addView(foreground, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             addView(glass, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         }
 
@@ -186,26 +207,8 @@ class SizOverlayView(
         }
 
         fun setScreenshot(bitmap: Bitmap?) {
-            screenshot = bitmap
-            glass.invalidate()
+            glass.setScreenshotBackdrop(bitmap)
             invalidate()
-        }
-
-        /** Crops the full-screen shot to this panel's current position, then scales to the glass's working size. */
-        private fun cropFor(view: View): Bitmap? {
-            val shot = screenshot ?: return null
-            if (view.width <= 0 || view.height <= 0) return null
-            val location = IntArray(2)
-            view.getLocationOnScreen(location)
-            val x = location[0].coerceIn(0, (shot.width - 1).coerceAtLeast(0))
-            val y = location[1].coerceIn(0, (shot.height - 1).coerceAtLeast(0))
-            val width = minOf(view.width, shot.width - x)
-            val height = minOf(view.height, shot.height - y)
-            if (width <= 0 || height <= 0) return null
-            return runCatching {
-                val cropped = Bitmap.createBitmap(shot, x, y, width, height)
-                Bitmap.createScaledBitmap(cropped, GlassMath.reducedSize(width), GlassMath.reducedSize(height), true)
-            }.getOrNull()
         }
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -250,6 +253,8 @@ class SizOverlayView(
 
     private fun buildAnswerSheet() {
         responsePanel.visibility = View.GONE
+        // Space for the heading, two body lines, disclaimer, and action row at the default text size.
+        responseScroll.minimumHeight = dp(176f).toInt()
         responseContent.apply {
             orientation = VERTICAL
             val padding = contentPadding + contentPadding / 2
@@ -272,6 +277,8 @@ class SizOverlayView(
             setLineSpacing(dp(3.5f), 1f)
             setPadding(dp(4f).toInt(), dp(8f).toInt(), dp(8f).toInt(), 0)
             setTextIsSelectable(true)
+            // The sheet sizes to its content now, so long answers have to scroll instead of growing the window.
+            maxHeight = dp(320f).toInt()
         }
         responseContent.addView(responseBody, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
@@ -411,11 +418,13 @@ class SizOverlayView(
 
     fun showProgress(message: String, append: Boolean = false) {
         if (message.isBlank()) return
-        cancelConfirmation()
-        answerLabel.visibility = View.GONE
-        displayedText = AnswerText.plain(
+        val plain = AnswerText.plain(
             if (append && displayedText.isNotBlank()) "$displayedText\n· $message" else message
         ).takeLast(4000)
+        if (plain.isBlank()) return
+        cancelConfirmation()
+        answerLabel.visibility = View.GONE
+        displayedText = plain
         responseBody.textSize = 14f
         responseBody.setTextColor(Color.rgb(0xD8, 0xD6, 0xD3))
         responseBody.text = styledAnswer(displayedText)
@@ -426,12 +435,14 @@ class SizOverlayView(
 
     fun showResponse(message: String, title: String = "") {
         if (message.isBlank()) return
+        val body = styledAnswer(message)
+        if (body.isBlank()) return
         cancelConfirmation()
         displayedText = AnswerText.plain(message)
         responseBody.setShadowLayer(dp(5f), 0f, dp(1f), 0xCC000000.toInt())
         responseBody.textSize = 16f
         responseBody.setTextColor(textPrimary)
-        responseBody.text = styledAnswer(message)
+        responseBody.text = body
         responseScroll.scrollTo(0, 0)
         val clean = title.trim().removePrefix("SIZ ·").replace("·", "").trim()
         if (clean.isNotBlank() && !clean.equals("RESPONSE", true) && !clean.equals("WORKING", true)) {

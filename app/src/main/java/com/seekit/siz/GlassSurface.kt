@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
+import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.View
 import android.view.ViewTreeObserver
@@ -25,8 +26,16 @@ class GlassSurface @JvmOverloads constructor(
     private val renderer = GlassRenderer(density)
     private val capture = GlassBackdropCapture(this)
     private val visibleBounds = Rect()
+    private val location = IntArray(2)
+    private val backdropBounds = Rect()
+    private val blendBounds = Rect()
     private var provider: (() -> Bitmap?)? = null
     private var backdrop: Bitmap? = null
+    private var usesScreenshot = false
+    private var screenshot: Bitmap? = null
+    private var observedScreenshot: Source? = null
+    private var screenshotChangedAt = 0L
+    private var geometryChangedAt = 0L
     private var blurred: Bitmap? = null
     private var previousBlur: Bitmap? = null
     private var drawnBlur: Bitmap? = null
@@ -34,11 +43,16 @@ class GlassSurface @JvmOverloads constructor(
     private var blendBufferAlpha = -1
     private var fadeAlpha = 1f
     private var fadeAnimator: ValueAnimator? = null
-    private val blendPaint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD) }
+    private val blendPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
+    }
     private var blurSigma: Float = defaultBlurSigma
     private var lastRequest: Source? = null
+    private var lastRequestSigma = defaultBlurSigma
+    private var displayedSource: Source? = null
     private var sourceVersion = 0
     private var blurring = false
+    private val updateAfterSettle = Runnable { invalidate() }
     private val preDraw = ViewTreeObserver.OnPreDrawListener {
         updateBackdrop()
         true
@@ -50,14 +64,24 @@ class GlassSurface @JvmOverloads constructor(
 
     /** The bitmap covers the surface's rectangular bounds, before rounding and refraction. */
     fun setBackdrop(bitmap: Bitmap?) {
+        if (backdrop !== bitmap) sourceVersion++
         backdrop = bitmap
-        resetBackdrop()
+        invalidate()
     }
 
     /** The provider runs on the UI thread before draw. A null result allows the other sources to supply pixels. */
     fun setBackdropProvider(provider: (() -> Bitmap?)?) {
+        if (this.provider !== provider) sourceVersion++
         this.provider = provider
-        resetBackdrop()
+        invalidate()
+    }
+
+    /** A full-screen source is cropped only when a new blur is requested. */
+    internal fun setScreenshotBackdrop(bitmap: Bitmap?) {
+        if (!usesScreenshot || screenshot !== bitmap) sourceVersion++
+        usesScreenshot = true
+        screenshot = bitmap
+        invalidate()
     }
 
     fun setCornerRadius(px: Float) = restyle { radius = px.nonNegative(0f) }
@@ -66,7 +90,7 @@ class GlassSurface @JvmOverloads constructor(
         val sigma = px.nonNegative(defaultBlurSigma).coerceAtLeast(1f)
         if (blurSigma == sigma) return
         blurSigma = sigma
-        resetBackdrop()
+        invalidate()
     }
 
     fun setSaturation(value: Float = GlassMath.DEFAULT_SATURATION) = restyle { saturation = GlassMath.saturation(value) }
@@ -88,8 +112,9 @@ class GlassSurface @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         viewTreeObserver.removeOnPreDrawListener(preDraw)
+        removeCallbacks(updateAfterSettle)
         capture.clear()
-        resetBackdrop(clearDisplayed = true)
+        finishFade()
         super.onDetachedFromWindow()
     }
 
@@ -103,57 +128,92 @@ class GlassSurface @JvmOverloads constructor(
         renderer.draw(canvas, width, height, drawnBlur)
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        resetBackdrop(clearDisplayed = true)
-    }
-
     private fun updateBackdrop() {
         if (blurring || !isShown || width <= 0 || height <= 0 || !getLocalVisibleRect(visibleBounds)) return
-        val bitmap = provider?.invoke()?.takeUnless { it.isRecycled }
-            ?: backdrop?.takeUnless { it.isRecycled }
-            ?: captureBackdrop(rootView)
-        if (bitmap == null) {
-            if (lastRequest != null || blurred != null) {
-                resetBackdrop()
-                fadeToBackdrop(null)
-            }
+        val shot = screenshot?.takeUnless { it.isRecycled }
+        if (usesScreenshot && shot == null) return
+        val screenshotSource = shot?.let { Source(it, it.generationId, isScreenshot = true) }
+        val sigma = blurSigma
+        if (screenshotSource != null && lastRequestSigma == sigma && lastRequest?.matches(screenshotSource) == true) {
             return
         }
-        val request = Source(bitmap, bitmap.generationId, width, height)
-        if (lastRequest?.matches(request) == true) {
+
+        val now = SystemClock.uptimeMillis()
+        if (observedScreenshot != screenshotSource) {
+            observedScreenshot = screenshotSource
+            screenshotChangedAt = now
+        }
+        getLocationOnScreen(location)
+        val (x, y) = location
+        if (backdropBounds.left != x || backdropBounds.top != y ||
+            backdropBounds.width() != width || backdropBounds.height() != height
+        ) {
+            backdropBounds.set(x, y, x + width, y + height)
+            geometryChangedAt = now
+        }
+        val settleAt = maxOf(geometryChangedAt, screenshotChangedAt) + 100L
+        removeCallbacks(updateAfterSettle)
+        if (now < settleAt) {
+            postDelayed(updateAfterSettle, settleAt - now)
+            return
+        }
+
+        val bitmap = if (shot != null) {
+            cropScreenshot(shot)
+        } else {
+            provider?.invoke()?.takeUnless { it.isRecycled }
+                ?: backdrop?.takeUnless { it.isRecycled }
+                ?: captureBackdrop(rootView)
+        } ?: return
+        val request = screenshotSource ?: Source(bitmap, bitmap.generationId)
+        if (lastRequestSigma == sigma && lastRequest?.matches(request) == true) {
             // Use the most recent provider buffer as the reference for the next frame.
             lastRequest = request
             return
         }
         lastRequest = request
+        lastRequestSigma = sigma
         blurring = true
         val version = sourceVersion
-        GlassBlur.request(bitmap, width, height, sigma = blurSigma) { result ->
+        GlassBlur.request(bitmap, width, height, sigma) { result ->
             blurring = false
-            if (isAttachedToWindow && version == sourceVersion && width == request.width && height == request.height) {
-                fadeToBackdrop(result)
+            if (version != sourceVersion || sigma != blurSigma ||
+                (shot != null && (shot.isRecycled || shot.generationId != request.generation))
+            ) {
+                lastRequest = null
+            } else if (result != null) {
+                val contentChanged = displayedSource?.matches(request) != true
+                displayedSource = request
+                if (isAttachedToWindow && contentChanged) {
+                    fadeToBackdrop(result)
+                } else {
+                    finishFade()
+                    blurred = result
+                }
             }
             // The next pre-draw can pick up any changes made while the worker was busy.
             if (isAttachedToWindow) invalidate()
         }
     }
 
-    private fun fadeToBackdrop(result: Bitmap?) {
+    private fun cropScreenshot(shot: Bitmap): Bitmap? {
+        val x = backdropBounds.left.coerceIn(0, shot.width - 1)
+        val y = backdropBounds.top.coerceIn(0, shot.height - 1)
+        val cropWidth = minOf(width, shot.width - x)
+        val cropHeight = minOf(height, shot.height - y)
+        return runCatching {
+            val cropped = Bitmap.createBitmap(shot, x, y, cropWidth, cropHeight)
+            Bitmap.createScaledBitmap(cropped, GlassMath.reducedSize(cropWidth), GlassMath.reducedSize(cropHeight), true)
+        }.getOrNull()
+    }
+
+    private fun fadeToBackdrop(result: Bitmap) {
         fadeAnimator?.cancel()
-        fadeAnimator = null
+        previousBlur = drawnBlur ?: blurred
         blurred = result
-        previousBlur = drawnBlur
         // Keep the last drawn blend intact as the next fade's starting bitmap.
         if (blendBuffer === previousBlur) blendBuffer = null
         blendBufferAlpha = -1
-        if (previousBlur === result) {
-            fadeAlpha = 1f
-            previousBlur = null
-            blendBuffer = null
-            postInvalidateOnAnimation()
-            return
-        }
 
         fadeAlpha = 0f
         val animator = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -181,36 +241,31 @@ class GlassSurface @JvmOverloads constructor(
         if (currentAlpha == 0) return previous
         if (currentAlpha == 255) return current
         blendBuffer?.let { if (blendBufferAlpha == currentAlpha) return it }
-        val buffer = blendBuffer ?: Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
-            .also { blendBuffer = it }
+        val buffer = blendBuffer?.takeIf { it.width == source.width && it.height == source.height }
+            ?: Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888).also { blendBuffer = it }
         buffer.eraseColor(0)
         val canvas = Canvas(buffer)
+        blendBounds.set(0, 0, buffer.width, buffer.height)
         // Add premultiplied pixels with complementary weights to preserve backdrop opacity.
         if (previous != null) {
             blendPaint.alpha = 255 - currentAlpha
-            canvas.drawBitmap(previous, 0f, 0f, blendPaint)
+            canvas.drawBitmap(previous, null, blendBounds, blendPaint)
         }
         if (current != null) {
             blendPaint.alpha = currentAlpha
-            canvas.drawBitmap(current, 0f, 0f, blendPaint)
+            canvas.drawBitmap(current, null, blendBounds, blendPaint)
         }
         blendBufferAlpha = currentAlpha
         return buffer
     }
 
-    private fun resetBackdrop(clearDisplayed: Boolean = false) {
-        sourceVersion++
-        lastRequest = null
-        if (clearDisplayed) {
-            fadeAnimator?.cancel()
-            fadeAnimator = null
-            fadeAlpha = 1f
-            previousBlur = null
-            drawnBlur = null
-            blendBuffer = null
-            blurred = null
-        }
-        invalidate()
+    private fun finishFade() {
+        fadeAnimator?.cancel()
+        fadeAnimator = null
+        fadeAlpha = 1f
+        previousBlur = null
+        drawnBlur = null
+        blendBuffer = null
     }
 
     private inline fun restyle(update: GlassRenderer.() -> Unit) {
@@ -220,11 +275,11 @@ class GlassSurface @JvmOverloads constructor(
 
     private fun Float.nonNegative(default: Float): Float = if (isFinite()) coerceAtLeast(0f) else default
 
-    private data class Source(val bitmap: Bitmap, val generation: Int, val width: Int, val height: Int) {
+    private data class Source(val bitmap: Bitmap, val generation: Int, val isScreenshot: Boolean = false) {
         fun matches(other: Source): Boolean {
-            if (width != other.width || height != other.height) return false
+            if (isScreenshot != other.isScreenshot) return false
             if (bitmap === other.bitmap) return generation == other.generation
-            return !bitmap.isRecycled && generation == bitmap.generationId &&
+            return !isScreenshot && !bitmap.isRecycled && generation == bitmap.generationId &&
                 bitmap.config != Bitmap.Config.HARDWARE && other.bitmap.config != Bitmap.Config.HARDWARE &&
                 bitmap.colorSpace == other.bitmap.colorSpace && bitmap.sameAs(other.bitmap)
         }
