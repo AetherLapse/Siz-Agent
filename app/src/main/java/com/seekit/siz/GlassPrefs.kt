@@ -2,7 +2,6 @@ package com.seekit.siz
 
 import android.content.Context
 import android.os.Build
-import android.view.WindowManager
 
 object GlassPrefs {
     internal const val SDF_ENABLED = "sdf_enabled"
@@ -22,13 +21,9 @@ object GlassPrefs {
         preferences(context).edit().putBoolean(LIVE_BLUR_ENABLED, enabled).apply()
     }
 
-    fun liveBlurSupported(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
-        return runCatching {
-            context.getSystemService(WindowManager::class.java)?.isCrossWindowBlurEnabled == true
-        }.getOrDefault(false)
-    }
+    fun supportsWallpaperBlur(wallpaperAvailable: Boolean): Boolean =
+        shouldApplyLiveBlur(true, Build.VERSION.SDK_INT, wallpaperAvailable)
 
-    fun shouldApplyLiveBlur(prefEnabled: Boolean, apiLevel: Int, crossWindowBlurEnabled: Boolean): Boolean =
-        prefEnabled && apiLevel >= 31 && crossWindowBlurEnabled
+    fun shouldApplyLiveBlur(prefEnabled: Boolean, apiLevel: Int, backdropAvailable: Boolean): Boolean =
+        prefEnabled && apiLevel >= 31 && backdropAvailable
 }

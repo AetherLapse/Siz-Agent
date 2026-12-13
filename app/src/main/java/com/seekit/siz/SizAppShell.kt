@@ -7,7 +7,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.os.Bundle
 import android.text.TextUtils
 import android.view.Gravity
@@ -32,6 +31,7 @@ class SizAppShell(
     private val density = context.resources.displayMetrics.density
     private fun px(value: Int) = (value * density).toInt()
     val root = FrameLayout(context)
+    private var refreshWallpaperBlur: (() -> Unit)? = null
     private val backdrop = wallpaperBackdrop()
     private val scrim = View(context).apply { setBackgroundColor(0xB30A0A0F.toInt()) }
     private val page = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -95,19 +95,21 @@ class SizAppShell(
         settings.addView(section("GLASS"))
         settings.addView(glassSwitch(
             "SDF refraction",
-            "Lens warp along the glass rim. Refracts a screenshot of the screen behind the pill.",
+            "Lens warp along the rim of in-app glass.",
             GlassPrefs.sdfEnabled(context),
         ) { enabled ->
             GlassPrefs.setSdfEnabled(context, enabled)
             if (enabled) navGlass.setRefractionScale() else navGlass.setRefractionScale(0f)
         }, gap())
-        val liveBlurSupported = GlassPrefs.liveBlurSupported(context)
         settings.addView(glassSwitch(
             "Live blur behind",
-            "Real-time blur of whatever is behind the pill. Android 12+ only, and only if the ROM enables cross-window blur.",
+            "Softens the wallpaper behind the in-app glass.",
             GlassPrefs.liveBlurEnabled(context),
-            supported = liveBlurSupported,
-        ) { enabled -> GlassPrefs.setLiveBlurEnabled(context, enabled) }, gap())
+            supported = refreshWallpaperBlur != null,
+        ) { enabled ->
+            GlassPrefs.setLiveBlurEnabled(context, enabled)
+            refreshWallpaperBlur?.invoke()
+        }, gap())
         settings.addView(section("API KEYS"))
         move(binding.jevApiKeyInput.parent as View, settings)
         move(binding.youtubeApiKeyInput.parent as View, settings)
@@ -160,30 +162,30 @@ class SizAppShell(
         scaleType = ImageView.ScaleType.CENTER_CROP
         val wallpaper = runCatching { WallpaperManager.getInstance(context).drawable }.getOrNull()
         setImageDrawable(wallpaper)
-        if (wallpaper != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (GlassPrefs.supportsWallpaperBlur(wallpaper != null)) {
             // Bake the wallpaper blur into the image so drawing it into a glass capture preserves its appearance.
             var revision = 0
-            addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
-                val width = right - left
-                val height = bottom - top
-                if (width <= 0 || height <= 0 || width == oldRight - oldLeft && height == oldBottom - oldTop) {
-                    return@addOnLayoutChangeListener
-                }
+            fun updateBlur() {
                 val current = ++revision
                 scaleType = ImageView.ScaleType.CENTER_CROP
                 setImageDrawable(wallpaper)
+                if (!GlassPrefs.liveBlurEnabled(context) || width <= 0 || height <= 0) return
                 val snapshot = Bitmap.createBitmap(
                     GlassMath.reducedSize(width), GlassMath.reducedSize(height), Bitmap.Config.ARGB_8888,
                 )
                 val canvas = Canvas(snapshot)
                 canvas.scale(snapshot.width.toFloat() / width, snapshot.height.toFloat() / height)
-                if (runCatching { draw(canvas) }.isFailure) return@addOnLayoutChangeListener
+                if (runCatching { draw(canvas) }.isFailure) return
                 GlassBlur.request(snapshot, width, height, sigma = 42f * density) { blurred ->
                     if (blurred != null && current == revision) {
                         scaleType = ImageView.ScaleType.FIT_XY
                         setImageBitmap(blurred)
                     }
                 }
+            }
+            refreshWallpaperBlur = ::updateBlur
+            addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) updateBlur()
             }
         }
     }

@@ -31,10 +31,6 @@ class GlassSurface @JvmOverloads constructor(
     private val blendBounds = Rect()
     private var provider: (() -> Bitmap?)? = null
     private var backdrop: Bitmap? = null
-    private var usesScreenshot = false
-    private var screenshot: Bitmap? = null
-    private var observedScreenshot: Source? = null
-    private var screenshotChangedAt = 0L
     private var geometryChangedAt = 0L
     private var blurred: Bitmap? = null
     private var previousBlur: Bitmap? = null
@@ -76,16 +72,9 @@ class GlassSurface @JvmOverloads constructor(
         invalidate()
     }
 
-    /** A full-screen source is cropped only when a new blur is requested. */
-    internal fun setScreenshotBackdrop(bitmap: Bitmap?) {
-        if (!usesScreenshot || screenshot !== bitmap) sourceVersion++
-        usesScreenshot = true
-        screenshot = bitmap
-        invalidate()
-    }
-
     fun setCornerRadius(px: Float) = restyle { radius = px.nonNegative(0f) }
     fun setTint(color: Int) = restyle { tint = color }
+
     fun setBlurSigma(px: Float) {
         val sigma = px.nonNegative(defaultBlurSigma).coerceAtLeast(1f)
         if (blurSigma == sigma) return
@@ -93,14 +82,9 @@ class GlassSurface @JvmOverloads constructor(
         invalidate()
     }
 
-    fun setSaturation(value: Float = GlassMath.DEFAULT_SATURATION) = restyle { saturation = GlassMath.saturation(value) }
-    fun setBrightness(value: Float = GlassMath.DEFAULT_BRIGHTNESS) = restyle {
-        brightness = value.nonNegative(GlassMath.DEFAULT_BRIGHTNESS)
-    }
     fun setRefractionScale(px: Float = GlassMath.DEFAULT_REFRACTION_DP * density) = restyle {
         refractionScale = px.nonNegative(GlassMath.DEFAULT_REFRACTION_DP * density)
     }
-    fun setSpecularStrength(value: Float = 1f) = restyle { specularStrength = value.nonNegative(1f).coerceAtMost(1f) }
 
     internal fun setRefractionHeight(px: Float) = restyle { refractionHeight = px.coerceAtLeast(1f) }
     internal fun captureBackdrop(scene: View): Bitmap? = capture.capture(scene)
@@ -130,19 +114,8 @@ class GlassSurface @JvmOverloads constructor(
 
     private fun updateBackdrop() {
         if (blurring || !isShown || width <= 0 || height <= 0 || !getLocalVisibleRect(visibleBounds)) return
-        val shot = screenshot?.takeUnless { it.isRecycled }
-        if (usesScreenshot && shot == null) return
-        val screenshotSource = shot?.let { Source(it, it.generationId, isScreenshot = true) }
         val sigma = blurSigma
-        if (screenshotSource != null && lastRequestSigma == sigma && lastRequest?.matches(screenshotSource) == true) {
-            return
-        }
-
         val now = SystemClock.uptimeMillis()
-        if (observedScreenshot != screenshotSource) {
-            observedScreenshot = screenshotSource
-            screenshotChangedAt = now
-        }
         getLocationOnScreen(location)
         val (x, y) = location
         if (backdropBounds.left != x || backdropBounds.top != y ||
@@ -151,21 +124,18 @@ class GlassSurface @JvmOverloads constructor(
             backdropBounds.set(x, y, x + width, y + height)
             geometryChangedAt = now
         }
-        val settleAt = maxOf(geometryChangedAt, screenshotChangedAt) + 100L
+        val settleAt = geometryChangedAt + 100L
         removeCallbacks(updateAfterSettle)
         if (now < settleAt) {
             postDelayed(updateAfterSettle, settleAt - now)
             return
         }
 
-        val bitmap = if (shot != null) {
-            cropScreenshot(shot)
-        } else {
-            provider?.invoke()?.takeUnless { it.isRecycled }
-                ?: backdrop?.takeUnless { it.isRecycled }
-                ?: captureBackdrop(rootView)
-        } ?: return
-        val request = screenshotSource ?: Source(bitmap, bitmap.generationId)
+        val bitmap = provider?.invoke()?.takeUnless { it.isRecycled }
+            ?: backdrop?.takeUnless { it.isRecycled }
+            ?: captureBackdrop(rootView)
+            ?: return
+        val request = Source(bitmap, bitmap.generationId)
         if (lastRequestSigma == sigma && lastRequest?.matches(request) == true) {
             // Use the most recent provider buffer as the reference for the next frame.
             lastRequest = request
@@ -173,13 +143,12 @@ class GlassSurface @JvmOverloads constructor(
         }
         lastRequest = request
         lastRequestSigma = sigma
+
         blurring = true
         val version = sourceVersion
         GlassBlur.request(bitmap, width, height, sigma) { result ->
             blurring = false
-            if (version != sourceVersion || sigma != blurSigma ||
-                (shot != null && (shot.isRecycled || shot.generationId != request.generation))
-            ) {
+            if (version != sourceVersion || sigma != blurSigma) {
                 lastRequest = null
             } else if (result != null) {
                 val contentChanged = displayedSource?.matches(request) != true
@@ -194,17 +163,6 @@ class GlassSurface @JvmOverloads constructor(
             // The next pre-draw can pick up any changes made while the worker was busy.
             if (isAttachedToWindow) invalidate()
         }
-    }
-
-    private fun cropScreenshot(shot: Bitmap): Bitmap? {
-        val x = backdropBounds.left.coerceIn(0, shot.width - 1)
-        val y = backdropBounds.top.coerceIn(0, shot.height - 1)
-        val cropWidth = minOf(width, shot.width - x)
-        val cropHeight = minOf(height, shot.height - y)
-        return runCatching {
-            val cropped = Bitmap.createBitmap(shot, x, y, cropWidth, cropHeight)
-            Bitmap.createScaledBitmap(cropped, GlassMath.reducedSize(cropWidth), GlassMath.reducedSize(cropHeight), true)
-        }.getOrNull()
     }
 
     private fun fadeToBackdrop(result: Bitmap) {
@@ -275,11 +233,10 @@ class GlassSurface @JvmOverloads constructor(
 
     private fun Float.nonNegative(default: Float): Float = if (isFinite()) coerceAtLeast(0f) else default
 
-    private data class Source(val bitmap: Bitmap, val generation: Int, val isScreenshot: Boolean = false) {
+    private data class Source(val bitmap: Bitmap, val generation: Int) {
         fun matches(other: Source): Boolean {
-            if (isScreenshot != other.isScreenshot) return false
             if (bitmap === other.bitmap) return generation == other.generation
-            return !isScreenshot && !bitmap.isRecycled && generation == bitmap.generationId &&
+            return !bitmap.isRecycled && generation == bitmap.generationId &&
                 bitmap.config != Bitmap.Config.HARDWARE && other.bitmap.config != Bitmap.Config.HARDWARE &&
                 bitmap.colorSpace == other.bitmap.colorSpace && bitmap.sameAs(other.bitmap)
         }

@@ -5,8 +5,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -26,17 +24,8 @@ import android.widget.Space
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
-import com.example.liquidglass.GlassMaterial
-import com.example.liquidglass.LiquidGlassView
 
-/**
- * The floating Siz surface.
- *
- * Two pieces, deliberately different in material:
- *  - the pill with the orb (status, pause, dismiss) keeps its glass and its beam — that part works
- *  - the answer sheet is a flat near-black card with large type, a quiet disclaimer and an icon row, modelled on
- *    the assistant overlays people already use on their phones instead of a 2019 chat bubble
- */
+/** The floating listener pill and answer sheet. */
 class SizOverlayView(
     context: Context,
     private val onSubmit: (String) -> Unit,
@@ -54,9 +43,11 @@ class SizOverlayView(
         overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         addView(responseContent, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
-    private val responsePanel = GlassPanel(context, responseScroll, dp(28f), 0x4D000000, blurSigma = dp(24f))
+    private val responsePanel = FlatGlassPanel(
+        context, responseScroll, radiusDp = 28f, maxHeightDp = 320f, maxScreenFraction = .42f,
+    )
     private val pillContent = LinearLayout(context)
-    private val pillPanel = GlassPanel(context, pillContent, dp(30f), 0x4D000000, blurSigma = dp(18f))
+    private val pillPanel = FlatGlassPanel(context, pillContent, radiusDp = 30f)
     private val contentPadding = dp(PANEL_PADDING_DP).toInt()
     private val toggle = BeamButton(context)
     private val confirmationRow = LinearLayout(context)
@@ -76,7 +67,6 @@ class SizOverlayView(
     private var backDispatcher: OnBackInvokedDispatcher? = null
     private var backCallback: OnBackInvokedCallback? = null
 
-    private val ink = Color.rgb(0x1B, 0x1B, 0x1F)
     private val textPrimary = Color.rgb(0xE8, 0xE6, 0xE3)
     private val textSecondary = Color.rgb(0x9A, 0xA0, 0xA6)
     private val mint = Color.rgb(0x8D, 0xDF, 0xD3)
@@ -101,13 +91,10 @@ class SizOverlayView(
         }
 
         buildAnswerSheet()
-        // No weight: this used to take every pixel the window had, so a visible-but-empty sheet turned into a
-        // full-screen slab of blurred glass behind the pill. Size to content, and cap the body instead.
+        // Size the sheet to its content and let the scroll viewport constrain longer responses.
         addView(responsePanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(10f).toInt()
         })
-        // No glow frame: the pill sits straight on the overlay so nothing paints between it and the screen.
-        pillPanel.setPadding(0, 0, 0, 0)
         addView(pillPanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         val header = LinearLayout(context).apply {
@@ -145,81 +132,6 @@ class SizOverlayView(
         input.setOnEditorActionListener { _, _, _ -> submit(); true }
         header.setOnClickListener { setExpanded(!expanded) }
         contentDescription = "Siz voice status. Tap for text mode."
-    }
-
-    internal fun setSdfEnabled(enabled: Boolean) {
-        pillPanel.setSdfEnabled(enabled)
-        responsePanel.setSdfEnabled(enabled)
-    }
-
-    /**
-     * The floating panel: our own GlassSurface, fed by a screenshot of whatever was on screen before the overlay
-     * appeared.
-     *
-     * An overlay window cannot sample the app behind it — that is why the library panels always fell back to a
-     * flat tint. The accessibility service takes one screenshot per session, and each panel crops its own region
-     * out of it, so the blur, saturation and rim refraction run on real pixels.
-     */
-    private class GlassPanel(
-        context: Context,
-        private val content: ViewGroup,
-        private val radius: Float,
-        private val tint: Int,
-        blurSigma: Float,
-    ) : FrameLayout(context) {
-
-        private val glass = GlassSurface(context)
-
-        init {
-            // Leave the glass surface free to draw its rim. Clip the foreground at the card's viewport.
-            clipChildren = false
-            clipToPadding = false
-            glass.clipChildren = true
-            glass.clipToPadding = true
-            val foreground = object : FrameLayout(context) {
-                override fun dispatchDraw(canvas: Canvas) {
-                    val save = canvas.save()
-                    canvas.clipRect(0, 0, glass.width, glass.height)
-                    super.dispatchDraw(canvas)
-                    canvas.restoreToCount(save)
-                }
-            }.apply {
-                clipChildren = true
-                clipToPadding = true
-            }
-            content.clipChildren = true
-            content.clipToPadding = true
-            glass.setCornerRadius(radius)
-            glass.setTint(tint)
-            glass.setBlurSigma(blurSigma)
-            glass.setSaturation(2.2f)
-            glass.setBrightness(1.35f)
-            glass.setSpecularStrength(0.9f)
-            if (!GlassPrefs.sdfEnabled(context)) glass.setRefractionScale(0f)
-            glass.setScreenshotBackdrop(null)
-            foreground.addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-            glass.addView(foreground, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-            addView(glass, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        }
-
-        fun setSdfEnabled(enabled: Boolean) {
-            if (enabled) glass.setRefractionScale() else glass.setRefractionScale(0f)
-        }
-
-        fun setScreenshot(bitmap: Bitmap?) {
-            glass.setScreenshotBackdrop(bitmap)
-            invalidate()
-        }
-
-        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            // Measure the content first so the backdrop and its foreground share exact bounds.
-            content.measure(widthMeasureSpec, heightMeasureSpec)
-            setMeasuredDimension(content.measuredWidthAndState, content.measuredHeightAndState)
-            glass.measure(
-                MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY),
-            )
-        }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -277,8 +189,6 @@ class SizOverlayView(
             setLineSpacing(dp(3.5f), 1f)
             setPadding(dp(4f).toInt(), dp(8f).toInt(), dp(8f).toInt(), 0)
             setTextIsSelectable(true)
-            // The sheet sizes to its content now, so long answers have to scroll instead of growing the window.
-            maxHeight = dp(320f).toInt()
         }
         responseContent.addView(responseBody, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
@@ -408,13 +318,6 @@ class SizOverlayView(
     }
 
     fun setAudioLevel(level: Float) = orb.setAudioLevel(level)
-
-    /** Feeds the pre-overlay screenshot to both panels so the glass refracts the real screen. */
-    fun setScreenshot(bitmap: android.graphics.Bitmap?) {
-        (responsePanel as? GlassPanel)?.setScreenshot(bitmap)
-        (pillPanel as? GlassPanel)?.setScreenshot(bitmap)
-        invalidate()
-    }
 
     fun showProgress(message: String, append: Boolean = false) {
         if (message.isBlank()) return
