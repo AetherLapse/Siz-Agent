@@ -75,8 +75,8 @@ Siz does the opposite.
    power button and lockscreen shortcut open Siz.
 
 > Siz is a **beta**. Expect rough edges; the [issues page](https://github.com/AetherLapse/Siz-Agent/issues)
-> is the right place to report one. **More builds will be shipped in upcoming builds** — this
-> repo is under active development.
+> is the right place to report one. **More builds are on the way** — this repo is under active
+> development.
 
 ## Working on (WIP)
 
