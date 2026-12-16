@@ -52,7 +52,7 @@ Siz does the opposite.
 | **Apps** | open anything installed, deep-link into search in 30+ apps |
 | **Questions** | keyless web search for factual answers, on-device arithmetic |
 | **Memory** | per-session chat threads with context; persistent memory is on the roadmap |
-| **Interface** | floating pill, glass answer cards, lockscreen mirror, assistant-role integration |
+| **Interface** | floating pill, glass answer cards, lockscreen mirror, assistant-role integration, **Liquid Glass UI** in the app |
 
 ## Install
 
@@ -94,6 +94,8 @@ These are the things being built right now — not promises, not shipped:
   on-device instead of a cloud endpoint; today the endpoint must be HTTPS, so a local server is
   not supported yet
 - **Voice output** — spoken replies with **multiple voices to choose from**. Coming soon 🎙️
+- **Liquid Glass UI** — **already in the app** (nav bar, chat cards, settings). Refinements and
+  more glass surfaces are WIP
 
 ## How it works
 
