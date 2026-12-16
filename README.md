@@ -64,7 +64,12 @@ Siz does the opposite.
    - **Accessibility** — reading and driving the screen
    - **Notification access** — reading and replying to notifications
    - **Contacts / Phone** — calling by name
-4. Optional: **Settings → Digital assistant → Siz** to make her the system assistant, so the
+4. **Bring your own model.** Siz ships with no API key. In **Settings → API keys**, paste your
+   own **DeepSeek API key** — that is what powers the planner, web answers and screen
+   summaries. Everything else (wake word, direct commands, timers, media, volume, torch, calls)
+   runs on-device and works without a key. You can also point the planner at any
+   OpenAI-compatible HTTPS endpoint under **Settings → AI endpoint / model**.
+5. Optional: **Settings → Digital assistant → Siz** to make her the system assistant, so the
    power button and lockscreen shortcut open Siz.
 
 > Siz is a **beta**. Expect rough edges; the [issues page](https://github.com/AetherLapse/Siz-Agent/issues)
@@ -82,6 +87,9 @@ These are the things being built right now — not promises, not shipped:
 - **Local speech recognition** for the command vocabulary (sherpa-onnx)
 - **Faster planner loop** — one plan, executed locally, verified event-driven
 - **Install by voice** and **YouTube quick-search** through the Data API
+- **Local LLM connection** — point Siz at a model running on your LAN (Ollama / llama.cpp) or
+  on-device instead of a cloud endpoint; today the endpoint must be HTTPS, so a local server is
+  not supported yet
 
 ## How it works
 
