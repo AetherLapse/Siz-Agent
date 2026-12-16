@@ -71,6 +71,8 @@ Siz does the opposite.
    summaries. Everything else (wake word, direct commands, timers, media, volume, torch, calls)
    runs on-device and works without a key. You can also point the planner at any
    OpenAI-compatible HTTPS endpoint under **Settings → AI endpoint / model**.
+   For YouTube quick-search, add your own **YouTube Data API key** in the same place — no key is
+   bundled in the app.
 5. Optional: **Settings → Digital assistant → Siz** to make her the system assistant, so the
    power button and lockscreen shortcut open Siz.
 
