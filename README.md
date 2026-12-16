@@ -124,6 +124,18 @@ export JAVA_HOME=/path/to/jdk-21
 The debug APK lands in `app/build/outputs/apk/debug/app-debug.apk`. 178 unit tests cover answer
 formatting, command parsing, glass maths, playback verification and preference gates.
 
+## Contributing
+
+**Community contributions are welcome** — bug reports, feature ideas, translations, PRs, and
+notes from whatever phone you tried Siz on.
+
+- Found a bug? Open an [issue](https://github.com/AetherLapse/Siz-Agent/issues) with your phone
+  model, Android version, and the command that misbehaved.
+- Want to build something? Fork, run `./gradlew assembleDebug testDebugUnitTest`, and send a PR.
+  Keep direct commands local and keep the truthfulness rule: never report an action as done
+  until it is verified.
+- Not a coder? Device test reports and better command phrasings are just as useful.
+
 ## Credits
 
 Thinking Orbs equations by Libraries.dev (MIT), wake-word inference by
