@@ -4,6 +4,7 @@ import android.app.SearchManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.net.Uri
 import android.provider.AlarmClock
@@ -251,6 +252,7 @@ sealed interface DirectActionResult {
         val verifyWithAgent: Boolean,
         val expectedPackage: String? = null,
     ) : DirectActionResult
+    data class MediaLaunch(val query: String, val launched: Boolean, val player: String?) : DirectActionResult
     data class Unsupported(val reason: String) : DirectActionResult
 }
 
@@ -362,22 +364,22 @@ class IntentActionRouter(private val context: Context) {
         is DirectAction.PlayStoreSearch -> playStoreSearch(action.query)
     }
 
-    private fun playMedia(action: DirectAction.PlayMedia): DirectActionResult {
-        // A bare "play <song>" names no provider, and Android answers such an intent with the "Open with" chooser:
-        // Spotify, YouTube Music and any local player all claim MEDIA_PLAY_FROM_SEARCH. The chooser then covers
-        // the provider, Siz's provider-screen check fails, and it reports a failure while the song is one tap
-        // away. So resolve a concrete package first and target it — the chooser never appears.
-        val namedProfile = AppIntentRegistry.find(action.app)
+    internal fun playMedia(action: DirectAction.PlayMedia): DirectActionResult.MediaLaunch {
+        val defaultPlayer = if (action.app == null) MusicPrefs.defaultPlayer(context) else null
+        val profile = AppIntentRegistry.find(action.app) ?: defaultPlayer?.let { player ->
+            AppIntentRegistry.profiles.firstOrNull { player.packageName in it.packageNames }
+        }
         val baseIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
             putExtra(SearchManager.QUERY, action.query)
             putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/audio")
         }
-        val targetPackage = namedProfile?.packageNames?.firstOrNull()
+        val targetPackage = defaultPlayer?.packageName ?: profile?.packageNames?.firstOrNull()
             ?: resolveMediaHandler(baseIntent)
-        targetPackage?.let(baseIntent::setPackage)
+            ?: return DirectActionResult.MediaLaunch(action.query, false, action.app)
+        baseIntent.setPackage(targetPackage)
 
         val candidates = mutableListOf(baseIntent)
-        namedProfile?.let { profile ->
+        if (profile != null) {
             AppIntentRegistry.searchUri(profile, action.query)?.let { searchUri ->
                 candidates += Intent(Intent.ACTION_VIEW, searchUri).apply {
                     profile.packageNames.firstOrNull()?.let { pkg -> setPackage(pkg) }
@@ -386,10 +388,12 @@ class IntentActionRouter(private val context: Context) {
             profile.packageNames.forEach { providerPackage ->
                 context.packageManager.getLaunchIntentForPackage(providerPackage)?.let(candidates::add)
             }
+        } else if (defaultPlayer != null) {
+            context.packageManager.getLaunchIntentForPackage(targetPackage)?.let(candidates::add)
         }
-        val description = namedProfile?.let { "Opening ${action.query} on ${it.displayName}" }
-            ?: "Opening media search for ${action.query}"
-        return firstLaunch(description, true, targetPackage, *candidates.toTypedArray())
+        val player = profile?.displayName ?: MusicPrefs.playerLabel(context, targetPackage)
+        val launched = firstLaunch("Opening $player", false, targetPackage, *candidates.toTypedArray())
+        return DirectActionResult.MediaLaunch(action.query, launched is DirectActionResult.Launched, player)
     }
 
     /**
@@ -415,9 +419,9 @@ class IntentActionRouter(private val context: Context) {
         }
         val chosenId = MediaProviderPicker.pick(known.map { it.id })
         val chosen = known.firstOrNull { it.id == chosenId }
-        // Only ever target a provider we know plays music. Guessing at whatever the system lists first is how
-        // 0.9.8 ended up opening a stub activity, showing no chooser, and playing nothing.
         return chosen?.packageNames?.firstOrNull { it in handlers }
+            ?: context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                ?.activityInfo?.packageName?.takeIf { it in handlers }
     }
 
     private fun search(action: DirectAction.Search): DirectActionResult {

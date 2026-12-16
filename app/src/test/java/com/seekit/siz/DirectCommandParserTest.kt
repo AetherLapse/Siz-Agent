@@ -5,6 +5,10 @@ import org.junit.Assert.assertNotNull
 import org.junit.Test
 
 class DirectCommandParserTest {
+    @Test fun whyNotMeIsAnUnnamedPlaybackRequest() {
+        assertEquals(DirectAction.PlayMedia("why not me"), DirectCommandParser.parse("play why not me"))
+    }
+
     @Test fun providerAndCourtesyVariantsKeepTheQuery() {
         listOf(
             "Play despacito on youtube for me",

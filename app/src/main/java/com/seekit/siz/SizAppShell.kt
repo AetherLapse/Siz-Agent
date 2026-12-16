@@ -20,6 +20,8 @@ import android.widget.Switch
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AlertDialog
+import com.example.liquidglass.LiquidGlassView
 import com.seekit.siz.databinding.ActivityMainBinding
 
 /** Reuse existing bound controls; home is the initial tab. */
@@ -55,6 +57,10 @@ class SizAppShell(
     private val tabs = arrayOf("Commands", "Chat", "Home", "Settings")
     private val tabIcons = Array(tabs.size) { ImageView(context) }
     private val tabFrames = Array(tabs.size) { FrameLayout(context) }
+    private val defaultPlayerSubtitle = TextView(context).apply {
+        textSize = 13f
+        setTextColor(0xFFB9B6C4.toInt())
+    }
 
     fun addPermissionControl(label: String, explanation: String, onClick: () -> Unit) {
         val settings = pages[SETTINGS].getChildAt(0) as LinearLayout
@@ -110,6 +116,8 @@ class SizAppShell(
             GlassPrefs.setLiveBlurEnabled(context, enabled)
             refreshWallpaperBlur?.invoke()
         }, gap())
+        settings.addView(section("MUSIC"))
+        settings.addView(defaultPlayerRow(), gap().apply { height = px(76) })
         settings.addView(section("API KEYS"))
         move(binding.jevApiKeyInput.parent as View, settings)
         move(binding.youtubeApiKeyInput.parent as View, settings)
@@ -217,6 +225,41 @@ class SizAppShell(
         setPadding(px(4), px(14), 0, px(12))
     }
 
+    private fun defaultPlayerRow() = LiquidGlassView(context).apply {
+        cornerRadius = px(20).toFloat()
+        glassTint = 0x2AFFFFFF
+        enableDynamicBackground = true
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(px(16), 0, px(16), 0)
+            addView(TextView(context).apply {
+                text = "Default player"
+                setTextColor(Color.WHITE)
+                textSize = 16f
+            })
+            addView(defaultPlayerSubtitle)
+        }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        isFocusable = true
+        setOnClickListener {
+            val installed = MusicPrefs.installedPlayers(context)
+            val current = MusicPrefs.defaultPlayer(context, installed)
+            val choices = listOf(null) + installed
+            AlertDialog.Builder(context)
+                .setTitle("Default player")
+                .setSingleChoiceItems(
+                    choices.map { it?.label ?: MusicPrefs.ASK_EVERY_TIME }.toTypedArray(),
+                    choices.indexOf(current),
+                ) { dialog, index ->
+                    val selected = choices[index]
+                    MusicPrefs.setDefaultPlayer(context, selected)
+                    defaultPlayerSubtitle.text = selected?.label ?: MusicPrefs.ASK_EVERY_TIME
+                    dialog.dismiss()
+                }
+                .show()
+        }
+    }
+
     private fun glassSwitch(
         title: String,
         explanation: String,
@@ -280,6 +323,9 @@ class SizAppShell(
         selectedTab = index
         pages.forEachIndexed { i, view -> view.visibility = if (i == index) View.VISIBLE else View.GONE }
         if (index == CHAT) chat.refresh()
+        if (index == SETTINGS) {
+            defaultPlayerSubtitle.text = MusicPrefs.defaultPlayer(context)?.label ?: MusicPrefs.ASK_EVERY_TIME
+        }
         chatBack.isEnabled = index == CHAT && chat.hasOpenThread
         tabFrames.forEachIndexed { i, frame ->
             val active = i == index

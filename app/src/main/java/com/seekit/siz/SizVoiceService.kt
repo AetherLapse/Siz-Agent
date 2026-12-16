@@ -4,8 +4,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
+import android.media.session.MediaController
 import android.net.Uri
 import android.app.KeyguardManager
 import android.Manifest
@@ -620,32 +621,31 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     }
 
     private fun executeDirectGoal(goal: String, action: DirectAction) {
-        // Bare "play <song>" against an app that exposes a media session (BitChord): start it in the background,
-        // no UI, no planner. Any failure falls through to the intent path below.
-        if (action is DirectAction.PlayMedia && browserPlayback.isSupported()) {
-            // Named app or not, the media session is the only route that works while the phone is locked:
-            // Android blocks an app from launching another app's UI from the background behind a keyguard,
-            // which is what made Spotify answer "unlock your phone to play".
-            val preferred = AppIntentRegistry.find(action.app)?.packageNames?.firstOrNull()
-            updateState(VoiceOrbView.State.CONNECTING, "Starting playback")
-            overlay?.showProgress("Starting ${action.query}", append = true)
-            browserPlayback.play(action.query, preferred) { played ->
-                if (played) {
-                    diagnostics.record("Played in the background via the media session")
-                    recordEvent(Role.ACTION, "Playing “${action.query}” via the media session, no UI opened.")
-                    showSessionResponse("Playing ${action.query}", "SIZ · COMPLETE", Role.ACTION)
-                    finishCommandSession()
-                } else {
-                    launchDirectGoal(goal, action)
-                }
-            }
+        if (action !is DirectAction.PlayMedia) {
+            launchDirectGoal(goal, action)
             return
         }
-        executeDirectGoalByIntent(goal, action)
+
+        val defaultPlayer = if (action.app == null) MusicPrefs.defaultPlayer(this) else null
+        val preferred = defaultPlayer?.packageName ?: AppIntentRegistry.find(action.app)?.packageNames?.firstOrNull()
+        val token = epoch.current()
+        updateState(VoiceOrbView.State.CONNECTING, "Starting playback")
+        overlay?.showProgress("Starting ${action.query}", append = true)
+        browserPlayback.play(action.query, preferred, requirePreferred = defaultPlayer != null) { controller ->
+            if (!awake || !epoch.accepts(token)) return@play
+            if (controller == null) {
+                executeDirectMediaByIntent(action)
+            } else {
+                val player = MusicPrefs.playerLabel(this, controller.packageName)
+                verifyPlayback(DirectActionResult.MediaLaunch(action.query, false, player), controller) {
+                    executeDirectMediaByIntent(action)
+                }
+            }
+        }
     }
 
-    private fun executeDirectGoalByIntent(goal: String, action: DirectAction) {
-        if (action is DirectAction.PlayMedia && isYouTube(action) && youtube.isConfigured()) {
+    private fun executeDirectMediaByIntent(action: DirectAction.PlayMedia) {
+        if (isYouTube(action) && youtube.isConfigured()) {
             updateState(VoiceOrbView.State.CONNECTING, "Finding top YouTube result")
             overlay?.showProgress("Resolving the first YouTube result", append = true)
             val token = epoch.current()
@@ -654,71 +654,40 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                 main.post {
                     if (!awake || !epoch.accepts(token)) return@post
                     resolved.fold(
-                        onSuccess = { video -> launchResolvedYouTube(goal, action, video) },
+                        onSuccess = { video -> launchResolvedYouTube(action, video) },
                         onFailure = {
                             recordEvent(Role.ERROR, "YouTube lookup was unavailable. Trying app search.")
                             overlay?.showProgress("YouTube lookup unavailable — using app search", append = true)
-                            launchDirectGoal(
-                                goal,
-                                action,
-                                mutableListOf("YouTube API lookup failed [fallback required]"),
-                            )
+                            launchDirectPlayback(action)
                         },
                     )
                 }
             }
             return
         }
-        launchDirectGoal(goal, action)
+        launchDirectPlayback(action)
     }
 
-    private fun launchResolvedYouTube(goal: String, originalAction: DirectAction.PlayMedia, video: YouTubeVideo) {
-        val beforeScreen = currentScreenSnapshot()
+    private fun launchResolvedYouTube(action: DirectAction.PlayMedia, video: YouTubeVideo) {
         updateState(VoiceOrbView.State.WORKING, "Using direct action")
         overlay?.showProgress("Opening the top YouTube video", append = true)
-        when (val result = intentRouter.playYouTubeVideo(video)) {
-            is DirectActionResult.Launched -> {
-                diagnostics.record("Direct YouTube watch route accepted: ${video.title}")
-                recordEvent(Role.ACTION, "${result.description} · request accepted")
-                overlay?.showProgress(result.description, append = true)
-                val run = AgentRun(
-                    goal,
-                    mutableListOf(
-                        "YouTube API resolved the top result to video ${video.videoId} [resolved]",
-                        "Watch intent: ${result.description} [accepted; outcome unverified]",
-                    ),
-                )
-                run.directAttempts[directActionKey(originalAction)] = 1
-                run.actionCount = 1
-                waitForScreenReady(beforeScreen, MEDIA_PROVIDER_TIMEOUT_MS) {
-                    val afterScreen = currentScreenSnapshot()
-                    if (MediaUiHeuristics.hasProviderPlaybackEvidence(afterScreen, AppIntentRegistry.find(originalAction.app))) {
-                        completeMediaGoal(originalAction)
-                    } else if (planner.isConfigured()) {
-                        run.history += "Exact YouTube watch route did not visibly advance [use visible controls]"
-                        planNext(run)
-                    } else {
-                        fail("YouTube opened, but playback could not be verified")
-                    }
-                }
-            }
-            is DirectActionResult.Unsupported -> {
-                diagnostics.record("Direct YouTube watch route unavailable: ${result.reason}")
-                recordEvent(Role.ERROR, result.reason)
-                overlay?.showProgress("Exact video route unavailable — using YouTube search", append = true)
-                launchDirectGoal(
-                    goal,
-                    originalAction,
-                    mutableListOf("Exact YouTube watch route unavailable: ${result.reason} [fallback required]"),
-                )
-            }
+        val result = intentRouter.playYouTubeVideo(video)
+        if (result is DirectActionResult.Launched) {
+            verifyPlayback(DirectActionResult.MediaLaunch(action.query, true, "YouTube"))
+        } else {
+            overlay?.showProgress("Exact video route unavailable — using YouTube search", append = true)
+            launchDirectPlayback(action)
         }
+    }
+
+    private fun launchDirectPlayback(action: DirectAction.PlayMedia) {
+        updateState(VoiceOrbView.State.WORKING, "Starting playback")
+        verifyPlayback(intentRouter.playMedia(action))
     }
 
     private fun launchDirectGoal(
         goal: String,
         action: DirectAction,
-        initialHistory: MutableList<String> = mutableListOf(),
     ) {
         val beforeScreen = currentScreenSnapshot()
         updateState(VoiceOrbView.State.WORKING, "Using direct action")
@@ -728,16 +697,16 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             diagnostics.record("Audio ${intentRouter.audioTrace}")
         }
         when (val result = directResult) {
+            is DirectActionResult.MediaLaunch -> verifyPlayback(result)
             is DirectActionResult.Launched -> {
                 diagnostics.record("Direct action accepted: ${result.description}")
                 overlay?.showProgress(result.description, append = true)
-                initialHistory += "Direct intent: ${result.description} [accepted; outcome unverified]"
-                val run = AgentRun(goal, initialHistory)
+                val run = AgentRun(goal, mutableListOf("Direct intent: ${result.description} [accepted; outcome unverified]"))
                 run.directAttempts[directActionKey(action)] = 1
                 run.actionCount = 1
                 if (result.verifyWithAgent) {
                     recordEvent(Role.ACTION, "${result.description} · request accepted")
-                    continueAfterDirectLaunch(run, action, beforeScreen)
+                    continueAfterDirectLaunch(run, beforeScreen)
                 } else {
                     showSessionResponse(result.description, "SIZ · DIRECT ACTION", Role.ACTION)
                     finishCommandSession()
@@ -748,8 +717,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                 overlay?.showProgress("Direct route unavailable — using screen controls", append = true)
                 if (planner.isConfigured()) {
                     recordEvent(Role.ERROR, result.reason)
-                    initialHistory += "Direct intent unavailable: ${result.reason} [fallback required]"
-                    planNext(AgentRun(goal, initialHistory))
+                    planNext(AgentRun(goal, mutableListOf("Direct intent unavailable: ${result.reason} [fallback required]")))
                 } else {
                     fail(result.reason)
                 }
@@ -804,12 +772,12 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             "done" -> {
                 if (recoverFromInternalPlannerRefusal(run, decision.message)) return
                 val mediaGoal = DirectCommandParser.parse(run.goal) as? DirectAction.PlayMedia
-                if (mediaGoal != null && !MediaUiHeuristics.hasProviderPlaybackEvidence(
-                        currentScreenSnapshot(), AppIntentRegistry.find(mediaGoal.app))) {
-                    if (run.internalReplans++ < MAX_INTERNAL_REPLANS) {
-                        run.history += "Completion rejected: opening a player does not prove playback. Look for the provider's Pause control."
-                        planNext(run)
-                    } else fail("The media app opened, but playback could not be verified")
+                if (mediaGoal != null) {
+                    val foreground = screen.lineSequence().firstOrNull().orEmpty().removePrefix("Package: ").trim()
+                    val named = AppIntentRegistry.find(mediaGoal.app)
+                    val player = MusicPrefs.knownPlayer(foreground)?.label
+                        ?: named?.takeIf { foreground in it.packageNames }?.displayName
+                    verifyPlayback(DirectActionResult.MediaLaunch(mediaGoal.query, player != null, player ?: mediaGoal.app))
                     return
                 }
                 showSessionResponse(decision.message.ifBlank { "Done — the task is complete." }, "SIZ · COMPLETE", Role.ACTION)
@@ -887,57 +855,11 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         run.internalReplans = 0
         updateState(VoiceOrbView.State.WORKING, "Using direct action")
         overlay?.showProgress(decision.status.ifBlank { describeDirectAction(action) }, append = true)
-        if (action is DirectAction.PlayMedia && isYouTube(action) && youtube.isConfigured()) {
-            overlay?.showProgress("Resolving the first YouTube result", append = true)
-            val token = epoch.current()
-            executor.execute {
-                val resolved = youtube.resolveFirstVideo(action.query)
-                main.post {
-                    if (!awake || !epoch.accepts(token)) return@post
-                    resolved.fold(
-                        onSuccess = { launchAgentResolvedYouTube(run, beforeScreen, action, it) },
-                        onFailure = {
-                            recordEvent(Role.ERROR, "YouTube lookup was unavailable. Trying app search.")
-                            run.history += "YouTube API lookup failed [provider fallback required]"
-                            launchAgentDirectIntent(run, beforeScreen, action)
-                        },
-                    )
-                }
-            }
+        if (action is DirectAction.PlayMedia) {
+            executeDirectMediaByIntent(action)
             return
         }
         launchAgentDirectIntent(run, beforeScreen, action)
-    }
-
-    private fun launchAgentResolvedYouTube(
-        run: AgentRun,
-        beforeScreen: String,
-        action: DirectAction.PlayMedia,
-        video: YouTubeVideo,
-    ) {
-        when (val result = intentRouter.playYouTubeVideo(video)) {
-            is DirectActionResult.Launched -> {
-                diagnostics.record("Planner direct YouTube route accepted: ${video.title}")
-                recordEvent(Role.ACTION, "${result.description} · request accepted")
-                run.history += "YouTube API resolved ${action.query} to ${video.videoId} [resolved]"
-                run.history += "Watch intent: ${result.description} [accepted; outcome unverified]"
-                waitForScreenReady(beforeScreen, MEDIA_PROVIDER_TIMEOUT_MS) {
-                    val afterScreen = currentScreenSnapshot()
-                    if (MediaUiHeuristics.hasProviderPlaybackEvidence(afterScreen, AppIntentRegistry.find(action.app))) {
-                        completeMediaGoal(action)
-                    } else {
-                        run.history += "Exact YouTube watch route made no visible progress [use visible controls]"
-                        planNext(run)
-                    }
-                }
-            }
-            is DirectActionResult.Unsupported -> {
-                diagnostics.record("Planner direct YouTube route unavailable: ${result.reason}")
-                recordEvent(Role.ERROR, result.reason)
-                run.history += "Exact YouTube watch route unavailable: ${result.reason} [provider fallback required]"
-                launchAgentDirectIntent(run, beforeScreen, action)
-            }
-        }
     }
 
     private fun launchAgentDirectIntent(run: AgentRun, beforeScreen: String, action: DirectAction) {
@@ -946,12 +868,13 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             diagnostics.record("Audio ${intentRouter.audioTrace}")
         }
         when (val result = directResult) {
+            is DirectActionResult.MediaLaunch -> verifyPlayback(result)
             is DirectActionResult.Launched -> {
                 diagnostics.record("Planner direct action accepted: ${result.description}")
                 run.history += "Direct intent: ${result.description} [accepted; outcome unverified]"
                 if (result.verifyWithAgent) {
                     recordEvent(Role.ACTION, "${result.description} · request accepted")
-                    continueAfterDirectLaunch(run, action, beforeScreen)
+                    continueAfterDirectLaunch(run, beforeScreen)
                 } else {
                     showSessionResponse(result.description, "SIZ · DIRECT ACTION", Role.ACTION)
                     finishCommandSession()
@@ -967,121 +890,62 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         }
     }
 
-    private fun continueAfterDirectLaunch(run: AgentRun, action: DirectAction, beforeScreen: String) {
-        val timeout = if (action is DirectAction.PlayMedia) MEDIA_PROVIDER_TIMEOUT_MS else APP_LAUNCH_TIMEOUT_MS
-        waitForScreenReady(beforeScreen, timeout) {
+    private fun continueAfterDirectLaunch(run: AgentRun, beforeScreen: String) {
+        waitForScreenReady(beforeScreen, APP_LAUNCH_TIMEOUT_MS) {
             if (!awake) return@waitForScreenReady
-            if (action !is DirectAction.PlayMedia) {
-                if (planner.isConfigured()) planNext(run)
-                else finishCommandSession()
-                return@waitForScreenReady
-            }
-
-            val provider = AppIntentRegistry.find(action.app)?.id
-            if (provider !in setOf("youtube", "youtube music", "spotify")) {
-                // BitChord and other players Siz has no recipe for start playing on their own. Listen first;
-                // only hand the screen to the planner when nothing is actually audible.
-                confirmPlayback(action) {
-                    if (planner.isConfigured()) planNext(run) else finishCommandSession()
-                }
-                return@waitForScreenReady
-            }
-
-            val accessibility = VoiceAccessibilityService.instance
-            if (accessibility == null) {
-                if (planner.isConfigured()) {
-                    run.history += "Provider opened, but Accessibility is unavailable [verify or use another route]"
-                    planNext(run)
-                } else {
-                    fail("Enable Siz screen controls to select the media result")
-                }
-                return@waitForScreenReady
-            }
-
-            val providerScreen = currentScreenSnapshot()
-            when (accessibility.advanceMediaResult(action.query)) {
-                MediaResultAction.PLAYBACK_VISIBLE -> {
-                    if (MediaUiHeuristics.hasProviderPlaybackEvidence(currentScreenSnapshot(), AppIntentRegistry.find(action.app))) {
-                        completeMediaGoal(action)
-                    } else confirmPlayback(action) {
-                        if (planner.isConfigured()) planNext(run)
-                        else fail("Playback could not be verified in the selected app")
-                    }
-                }
-                MediaResultAction.RESULT_ACTIVATED -> {
-                    run.actionCount++
-                    recordEvent(Role.ACTION, "Selected the first visible result for “${action.query}”.")
-                    run.history += "Selected the first visible $provider result matching '${action.query}' [tap accepted; verifying]"
-                    overlay?.showProgress("Starting the first result", append = true)
-                    waitForScreenReady(providerScreen, MEDIA_START_TIMEOUT_MS) {
-                        val afterScreen = currentScreenSnapshot()
-                        if (MediaUiHeuristics.hasProviderPlaybackEvidence(afterScreen, AppIntentRegistry.find(action.app))) {
-                            completeMediaGoal(action)
-                        } else if (audioIsPlaying()) {
-                            diagnostics.record("Playback confirmed from audio output")
-                            completeMediaGoal(action)
-                        } else if (planner.isConfigured()) {
-                            run.history += "The first-result tap did not visibly advance [choose a different visible control]"
-                            planNext(run)
-                        } else {
-                            fail("The first result did not open")
-                        }
-                    }
-                }
-                MediaResultAction.NO_SAFE_MATCH -> {
-                    if (audioIsPlaying()) {
-                        diagnostics.record("Playback confirmed from audio output despite no safe match")
-                        completeMediaGoal(action)
-                        return@waitForScreenReady
-                    }
-                    run.history += "Media search results are open, but no safe query-matching result was auto-selected [tap an exact visible result; do not repeat play_media]"
-                    if (planner.isConfigured()) {
-                        overlay?.showProgress("Choosing from visible results", append = true)
-                        planNext(run)
-                    } else {
-                        fail("Search results opened, but Siz couldn’t safely select the first result")
-                    }
-                }
-            }
+            if (planner.isConfigured()) planNext(run)
+            else finishCommandSession()
         }
     }
 
-    /** True while the device is actually emitting music, whatever app is doing it. */
     private fun audioIsPlaying(): Boolean = runCatching {
-        val audio = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-        audio.isMusicActive
+        getSystemService(AudioManager::class.java)?.isMusicActive == true
     }.getOrDefault(false)
 
-    /**
-     * Confirms a play command by listening rather than trusting the provider's UI.
-     * Any player — including ones Siz has never seen — counts if sound comes out.
-     */
-    private fun confirmPlayback(action: DirectAction.PlayMedia, onMissing: () -> Unit) {
-        val deadline = android.os.SystemClock.elapsedRealtime() + MediaVerification.AUDIO_GRACE_MS
+    private fun verifyPlayback(
+        launch: DirectActionResult.MediaLaunch,
+        controller: MediaController? = null,
+        onMissing: (() -> Unit)? = null,
+    ) {
+        val deadline = SystemClock.elapsedRealtime() + MediaVerification.AUDIO_GRACE_MS
         val token = epoch.current()
-        val poll = object : Runnable {
-            override fun run() {
-                if (!awake || !epoch.accepts(token)) return
-                if (MediaVerification.verdict(false, audioIsPlaying()) == MediaVerification.Verdict.PLAYING) {
-                    diagnostics.record("Playback confirmed from audio output")
-                    completeMediaGoal(action)
-                    return
+        overlay?.showProgress("Checking playback", append = true)
+        executor.execute {
+            var playingPackage: String?
+            var playing: Boolean
+            var remaining: Long
+            do {
+                if (Thread.currentThread().isInterrupted) return@execute
+                playingPackage = browserPlayback.playingPackage(controller)
+                playing = playingPackage != null || audioIsPlaying()
+                remaining = deadline - SystemClock.elapsedRealtime()
+                if (!playing && remaining > 0) {
+                    SystemClock.sleep(minOf(remaining, MediaVerification.AUDIO_POLL_MS))
                 }
-                if (android.os.SystemClock.elapsedRealtime() >= deadline) {
-                    onMissing()
-                    return
+            } while (!playing && remaining > 0)
+
+            val outcome = MediaVerification.decide(launch.launched, playing, remaining <= 0)
+            val player = playingPackage?.let { MusicPrefs.playerLabel(this, it) } ?: launch.player
+            main.post {
+                if (!awake || !epoch.accepts(token)) return@post
+                when (outcome) {
+                    PlaybackOutcome.PLAYING -> {
+                        diagnostics.record("Playback verified on ${player ?: "the active player"}")
+                        showSessionResponse("Playing ${launch.query} on ${player ?: "your media app"}", "SIZ · COMPLETE", Role.ACTION)
+                        finishCommandSession()
+                    }
+                    PlaybackOutcome.OPENED -> {
+                        showSessionResponse("Opened ${player ?: "your media app"} for ${launch.query} - tap the result", "SIZ · OPENED", Role.ACTION)
+                        finishCommandSession()
+                    }
+                    PlaybackOutcome.FAILED -> when {
+                        onMissing != null -> onMissing()
+                        player != null -> fail("Could not start playback. Is $player installed and signed in?")
+                        else -> fail("Could not start playback. Install a music player or name one in your command.")
+                    }
                 }
-                main.postDelayed(this, MediaVerification.AUDIO_POLL_MS)
             }
         }
-        main.postDelayed(poll, MediaVerification.AUDIO_POLL_MS)
-    }
-
-    private fun completeMediaGoal(action: DirectAction.PlayMedia) {
-        val provider = AppIntentRegistry.find(action.app)?.displayName ?: "your media app"
-        diagnostics.record("Media goal verified for ${action.query} on $provider")
-        showSessionResponse("Playing ${action.query} on $provider", "SIZ · COMPLETE", Role.ACTION)
-        finishCommandSession()
     }
 
     private fun isYouTube(action: DirectAction.PlayMedia): Boolean =
@@ -1588,9 +1452,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         private const val SCREEN_POLL_MS = 250L
         private const val GLOBAL_ACTION_OVERLAY_SETTLE_MS = 160L
         private const val APP_LAUNCH_TIMEOUT_MS = 8_000L
-        private const val MEDIA_PROVIDER_TIMEOUT_MS = 12_000L
         private const val ACTION_CHANGE_TIMEOUT_MS = 3_500L
-        private const val MEDIA_START_TIMEOUT_MS = 6_000L
         private const val APP_MINIMUM_SETTLE_MS = 900L
         private const val ACTION_MINIMUM_SETTLE_MS = 350L
         private const val REQUIRED_STABLE_POLLS = 2

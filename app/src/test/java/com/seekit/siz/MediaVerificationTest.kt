@@ -5,6 +5,26 @@ import org.junit.Test
 
 class MediaVerificationTest {
 
+    @Test fun playingWinsRegardlessOfLaunchOrTimeout() {
+        for (launched in listOf(false, true)) {
+            for (timedOut in listOf(false, true)) {
+                assertEquals(PlaybackOutcome.PLAYING, MediaVerification.decide(launched, true, timedOut))
+            }
+        }
+    }
+
+    @Test fun silentLaunchIsOpenedEvenAfterTimeout() {
+        for (timedOut in listOf(false, true)) {
+            assertEquals(PlaybackOutcome.OPENED, MediaVerification.decide(true, false, timedOut))
+        }
+    }
+
+    @Test fun silenceWithoutALaunchIsFailed() {
+        for (timedOut in listOf(false, true)) {
+            assertEquals(PlaybackOutcome.FAILED, MediaVerification.decide(false, false, timedOut))
+        }
+    }
+
     @Test fun audioAloneProvesPlayback() {
         // The reported bug: the song plays but the provider's UI is unrecognised.
         assertEquals(MediaVerification.Verdict.PLAYING,

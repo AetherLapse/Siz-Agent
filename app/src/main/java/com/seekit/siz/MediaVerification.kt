@@ -1,5 +1,7 @@
 package com.seekit.siz
 
+internal enum class PlaybackOutcome { PLAYING, OPENED, FAILED }
+
 /**
  * Decides whether playback actually started.
  *
@@ -7,9 +9,17 @@ package com.seekit.siz
  * third-party app — ended with "couldn't complete" while the song was already playing. Audio output is the ground
  * truth: if the device is emitting music, the command worked, whatever the screen looks like.
  *
- * The policy below is pure so it is unit-tested; [MediaProbe] holds the Android side.
+ * The policy below is independent of Android services.
  */
 object MediaVerification {
+
+    /** The deadline ends polling. The launch and playback evidence decide the result. */
+    @Suppress("UNUSED_PARAMETER")
+    internal fun decide(launched: Boolean, playing: Boolean, timedOut: Boolean): PlaybackOutcome = when {
+        playing -> PlaybackOutcome.PLAYING
+        launched -> PlaybackOutcome.OPENED
+        else -> PlaybackOutcome.FAILED
+    }
 
     enum class Verdict { PLAYING, NOT_PLAYING }
 
