@@ -93,6 +93,7 @@ These are the things being built right now — not promises, not shipped:
 - **Local LLM connection** — point Siz at a model running on your LAN (Ollama / llama.cpp) or
   on-device instead of a cloud endpoint; today the endpoint must be HTTPS, so a local server is
   not supported yet
+- **Voice output** — spoken replies with a choice of voices. Coming soon 🎙️
 
 ## How it works
 
