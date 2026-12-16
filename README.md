@@ -57,6 +57,8 @@ Siz does the opposite.
 ## Install
 
 1. Grab the latest **APK** from the [releases page](https://github.com/AetherLapse/Siz-Agent/releases/latest).
+   It is **arm64-v8a only** — a 64-bit phone (any device from roughly 2018 onward). It will not
+   install on 32-bit-only hardware.
 2. Open it and allow installation from unknown sources for your browser or files app.
 3. Launch **Siz** and grant:
    - **Microphone** — the wake word and speech recognition
