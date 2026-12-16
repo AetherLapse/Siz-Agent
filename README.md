@@ -70,15 +70,18 @@ Siz does the opposite.
 > Siz is a **beta**. Expect rough edges; the [issues page](https://github.com/AetherLapse/Siz-Agent/issues)
 > is the right place to report one.
 
-## Roadmap
+## Working on (WIP)
 
-- [ ] Multi-step chains — "open Messages, message hi to … then open Proton VPN and connect"
-- [ ] Contextual suggestion chips in the answer card
-- [ ] Persistent memory across sessions
-- [ ] Now-playing card with cover art, artist, duration and transport controls
-- [ ] Local OCR for screen reading instead of uploading an image
-- [ ] Local speech recognition for the command vocabulary (sherpa-onnx)
-- [ ] Faster planner loop: one plan, executed locally, verified event-driven
+These are the things being built right now — not promises, not shipped:
+
+- **Multi-step chains** — "open Messages, message hi to … then open Proton VPN and connect"
+- **Contextual suggestion chips** in the answer card, picked from time, app, battery and memory
+- **Persistent memory** across sessions
+- **Now-playing card** with cover art, artist, duration and transport controls
+- **Local OCR** for screen reading instead of uploading an image
+- **Local speech recognition** for the command vocabulary (sherpa-onnx)
+- **Faster planner loop** — one plan, executed locally, verified event-driven
+- **Install by voice** and **YouTube quick-search** through the Data API
 
 ## How it works
 
