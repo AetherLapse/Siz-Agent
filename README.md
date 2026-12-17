@@ -56,38 +56,46 @@ Siz does the opposite.
 
 ## Install
 
+> **Upgrading from the GitHub v0.9.54-beta APK to v0.9.55-beta** requires a clean install
+> because the signing certificate changed. Uninstalling deletes chats, preferences and saved keys.
+> Save anything you need before removing the older app.
+
 1. Grab the latest **APK** from the [releases page](https://github.com/AetherLapse/Siz-Agent/releases/latest).
    It is **arm64-v8a only** — a 64-bit phone (any device from roughly 2018 onward). It will not
    install on 32-bit-only hardware.
 2. Open it and allow installation from unknown sources for your browser or files app.
-3. Launch **Siz** and grant:
-   - **Microphone** — the wake word and speech recognition
-   - **Overlay** — the floating pill
-   - **Accessibility** — reading and driving the screen
-   - **Notification access** — reading and replying to notifications
-   - **Contacts / Phone** — calling by name
-4. **Bring your own model.** Siz ships with no API key. In **Settings → API keys**, paste your
-   own **DeepSeek API key** — that is what powers the planner, web answers and screen
-   summaries. Everything else (wake word, direct commands, timers, media, volume, torch, calls)
-   runs on-device and works without a key. You can also point the planner at any
-   OpenAI-compatible HTTPS endpoint under **Settings → AI endpoint / model**.
-   For YouTube quick-search, add your own **YouTube Data API key** in the same place — no key is
-   bundled in the app.
-5. Optional: **Settings → Digital assistant → Siz** to make her the system assistant, so the
-   power button and lockscreen shortcut open Siz.
+3. Open **Siz** and follow the setup screens. Allow microphone and overlay access for voice
+   commands and the floating pill. Choose hands-free “Sis” or select Siz as Android’s digital
+   assistant. Enable optional permissions only for features you want to use.
+4. Tap **Start Siz** and finish setup. If you skip setup, you can review permissions and
+   start or stop the service from **Settings → Assistant**.
+5. **Commands** opens by default. Browse examples there or open **Chat** for questions.
+   In **Settings → Connected services**, configure the DeepSeek key, endpoint and model for
+   planning and answers. The YouTube key is in the same section.
 
 > Siz is a **beta**. Expect rough edges; the [issues page](https://github.com/AetherLapse/Siz-Agent/issues)
 > is the right place to report one. **More builds are on the way** — this repo is under active
 > development.
+
+## Listening suggestions and media
+
+After half a second of silence, the answer sheet offers up to four commands. Speech or
+typing dismisses them. Tapping a suggestion uses the voice command handler. Suggestions
+are generated locally. Siz keeps up to 64 recognized command categories with the hour
+and app package, and excludes personal habits from lock-screen suggestions.
+
+Choose a player in **Settings → Music → Default player**. Naming a player overrides the
+default. **Ask every time** keeps automatic provider selection. Try “play Raabta on Spotify”
+or “what’s playing?”. Android notification access lets Siz read active media sessions.
+Players decide whether to support background search, artwork, track timing and transport
+controls. If a search only opens an app, tap the result there.
 
 ## Working on (WIP)
 
 These are the things being built right now — not promises, not shipped:
 
 - **Multi-step chains** — "open Messages, message hi to … then open Proton VPN and connect"
-- **Contextual suggestion chips** in the answer card, picked from time, app, battery and memory
 - **Persistent memory** across sessions
-- **Now-playing card** with cover art, artist, duration and transport controls
 - **Local OCR** for screen reading instead of uploading an image
 - **Local speech recognition** for the command vocabulary (sherpa-onnx)
 - **Faster planner loop** — one plan, executed locally, verified event-driven
@@ -115,8 +123,8 @@ These are the things being built right now — not promises, not shipped:
 ```
 
 - Kotlin, single module, `minSdk 26` / `targetSdk 35`.
-- `GlassSurface` renders the in-app glass (blur, saturation, SDF refraction via `RuntimeShader`
-  on API 33+); the overlay uses flat panels so it never has to sample the screen.
+- `AppGlass` sizes each in-app `LiquidGlassView` to its content. The overlay uses flat panels
+  so it never has to sample the screen.
 - The wake-word model and all direct actions run on-device. The planner and web answers are
   cloud calls, and are the only traffic that leaves the phone.
 - Architecture, interface states and testing notes: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
@@ -129,7 +137,7 @@ export JAVA_HOME=/path/to/jdk-21
 ./gradlew assembleDebug testDebugUnitTest
 ```
 
-The debug APK lands in `app/build/outputs/apk/debug/app-debug.apk`. 178 unit tests cover answer
+The debug APK lands in `app/build/outputs/apk/debug/app-debug.apk`. 195 unit tests cover answer
 formatting, command parsing, glass maths, playback verification and preference gates.
 
 ## Contributing

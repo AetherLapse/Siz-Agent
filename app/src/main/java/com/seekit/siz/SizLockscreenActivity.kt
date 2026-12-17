@@ -1,5 +1,8 @@
 package com.seekit.siz
 
+import android.media.session.MediaController
+import android.media.session.MediaSession
+import androidx.lifecycle.MutableLiveData
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
@@ -65,7 +68,18 @@ class SizLockscreenActivity : AppCompatActivity() {
             letterSpacing = .12f
             setTypeface(typeface, Typeface.BOLD)
         })
-        if (text.isNotBlank()) {
+        @Suppress("DEPRECATION")
+        val token = intent.getParcelableExtra<MediaSession.Token>(EXTRA_TOKEN)
+        if (token != null) {
+            column.addView(NowPlayingCard(this, MediaController(this, token), text))
+        } else if (text.isBlank()) {
+            val suggestions = LinearLayout(this)
+            column.addView(suggestions)
+            prompt.observe(this) { request ->
+                suggestions.removeAllViews()
+                if (request != null) suggestions.addView(SuggestionChips(this, request.choices, request.submit))
+            }
+        } else {
             column.addView(TextView(this).apply {
                 this.text = text
                 setTextColor(Color.parseColor("#F3F0FF"))
@@ -88,7 +102,11 @@ class SizLockscreenActivity : AppCompatActivity() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    internal data class Prompt(val choices: List<String>, val submit: (String) -> Unit)
+
     companion object {
+        internal val prompt = MutableLiveData<Prompt?>()
+        const val EXTRA_TOKEN = "siz.media.token"
         const val EXTRA_TEXT = "siz.text"
         const val EXTRA_LABEL = "siz.label"
     }

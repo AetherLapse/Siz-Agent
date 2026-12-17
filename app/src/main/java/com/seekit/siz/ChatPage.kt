@@ -21,12 +21,9 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import com.example.liquidglass.GlassMaterial
-import com.example.liquidglass.LiquidGlassView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -68,6 +65,7 @@ internal class ChatPage(
     private val titleView = singleLine("", 15f).apply { setTypeface(typeface, Typeface.BOLD) }
     private val messages = column()
     private val scroll = ScrollView(context).apply {
+        setPadding(dp(12), 0, dp(12), 0)
         addView(messages, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
             val oldHeight = oldBottom - oldTop
@@ -110,7 +108,7 @@ internal class ChatPage(
         gravity = Gravity.CENTER
         includeFontPadding = false
         setTypeface(typeface, Typeface.BOLD)
-        background = RippleDrawable(ColorStateList.valueOf(0x220B0B0F), rounded(MINT, 22), null)
+        background = RippleDrawable(ColorStateList.valueOf(0x220B0B0F), rounded(ACCENT, 22), null)
         isFocusable = true
         setOnClickListener { sendMessage() }
     }
@@ -118,7 +116,7 @@ internal class ChatPage(
     private val threadPane = buildThread()
 
     init {
-        setPadding(dp(20), dp(12), dp(20), dp(4))
+        setPadding(dp(20), dp(12), dp(20), dp(88))
         isFocusableInTouchMode = true
         addView(listPane, LayoutParams(MATCH_PARENT, MATCH_PARENT))
         addView(threadPane, LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -204,23 +202,13 @@ internal class ChatPage(
             return
         }
         val now = System.currentTimeMillis()
-        val sdfEnabled = GlassPrefs.sdfEnabled(context)
         threads.forEach { thread ->
-            val glass = GlassSurface(context).apply {
-                setCornerRadius(dp(22).toFloat())
-                setTint(0x2EFFFFFF)
-                setBlurSigma(dp(18).toFloat())
-                if (!sdfEnabled) setRefractionScale(0f)
-                setBackdropProvider { captureBackdrop(rootView) }
+            val card = column().apply { setPadding(dp(16), dp(13), dp(16), dp(13)) }
+            val glass = AppGlass(context, card).apply {
                 isFocusable = true
-                clipChildren = false
-                foreground = RippleDrawable(
-                    ColorStateList.valueOf(0x22FFFFFF), null, rounded(0xFFFFFFFF.toInt(), 22),
-                )
+                foreground = RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), null, rounded(android.graphics.Color.WHITE, 22))
                 setOnClickListener { openThread(thread.id) }
             }
-            val card = column().apply { setPadding(dp(16), dp(13), dp(16), dp(13)) }
-            glass.addView(card, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             val heading = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
             heading.addView(singleLine(thread.title, 15f).apply {
                 setTypeface(typeface, Typeface.BOLD)
@@ -237,7 +225,7 @@ internal class ChatPage(
 
     private fun buildThread() = column().apply {
         val bar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        bar.addView(label("‹ Chats", 15f, MINT).apply {
+        bar.addView(label("‹ Chats", 15f, ACCENT).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPaddingRelative(dp(6), 0, dp(18), 0)
             isFocusable = true
@@ -247,21 +235,9 @@ internal class ChatPage(
         titleView.setPaddingRelative(0, 0, dp(14), 0)
         bar.addView(titleView, weightedWidth())
         addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        addView(scroll, weightedHeight())
+        addView(AppGlass(context, scroll), weightedHeight())
         addView(status, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
-        val composerGlass = LiquidGlassView(context).apply {
-            cornerRadius = dp(28).toFloat()
-            material = GlassMaterial.REGULAR
-            glassTint = 0x2AFFFFFF
-            refractionHeight = dp(14).toFloat()
-            bevelWidth = dp(20).toFloat()
-            dispersionStrength = 0.06f
-            enableSensorHighlight = true
-            enableAdaptiveTint = true
-            enableDynamicBackground = true
-            clipChildren = false
-        }
         val composer = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -269,7 +245,7 @@ internal class ChatPage(
         }
         composer.addView(input, LinearLayout.LayoutParams(0, dp(44), 1f))
         composer.addView(send, LinearLayout.LayoutParams(dp(44), dp(44)))
-        composerGlass.addView(composer, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        val composerGlass = AppGlass(context, composer, 28)
         addView(composerGlass, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
     }
 
@@ -385,38 +361,15 @@ internal class ChatPage(
             gravity = if (fromUser) Gravity.END else Gravity.START
             setPaddingRelative(if (fromUser) dp(36) else 0, 0, if (fromUser) 0 else dp(28), dp(10))
         }
-        if (message.role == Role.ANSWER) {
-            row.addView(ImageView(context).apply {
-                setImageResource(R.drawable.siz_brand_logo)
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                background = rounded(0xFF252332.toInt(), 8)
-                clipToOutline = true
-                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LinearLayout.LayoutParams(dp(24), dp(24)).apply {
-                marginStart = dp(1)
-                marginEnd = dp(8)
-            })
-        }
         val stack = column().apply { gravity = if (fromUser) Gravity.END else Gravity.START }
         val bubbleColor = when {
-            fromUser -> MINT
-            error -> 0x33FF6B6B
-            else -> 0xFF201F2B.toInt()
+            fromUser -> 0x406BE5CF
+            error -> 0x44B53650
+            else -> 0x1FFFFFFF
         }
-        val textColor = when {
-            fromUser -> INK
-            error -> 0xFFFFC9C9.toInt()
-            else -> 0xFFEEEBFF.toInt()
-        }
-        stack.addView(label(message.text, if (error) 13f else 15f, textColor).apply {
+        stack.addView(label(message.text, 15f, if (error) 0xFFFFD6D6.toInt() else TITLE).apply {
             setLineSpacing(dp(3).toFloat(), 1f)
-            background = if (fromUser || error) rounded(bubbleColor, 20) else GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xF22A2938.toInt(), 0xF21B1A24.toInt()),
-            ).apply {
-                cornerRadius = dp(20).toFloat()
-                setStroke(dp(1), 0x33FFFFFF)
-            }
+            background = rounded(bubbleColor, 20).apply { setStroke(dp(1), 0x33FFFFFF) }
             val vertical = dp(if (error) 8 else 11)
             setPadding(dp(14), vertical, dp(14), vertical)
         })
@@ -468,13 +421,13 @@ internal class ChatPage(
 
     private companion object {
         const val TITLE = 0xFFF3F0FF.toInt()
-        const val MUTED = 0xFF918FA3.toInt()
-        const val SUBTLE = 0xFF6E6C80.toInt()
-        const val TIMESTAMP = 0xFF5E5C70.toInt()
-        const val SEPARATOR = 0xFF8E8BA3.toInt()
+        const val MUTED = 0xFFD0CDDF.toInt()
+        const val SUBTLE = 0xFFD0CDDF.toInt()
+        const val TIMESTAMP = 0xFFD0CDDF.toInt()
+        const val SEPARATOR = 0xFFD0CDDF.toInt()
         const val INK = 0xFF0B0B0F.toInt()
-        const val MINT = 0xFFB8FFD9.toInt()
-        const val ACTION = 0xFF8B84FF.toInt()
+        const val ACCENT = 0xFFF2F1FF.toInt()
+        const val ACTION = 0xFFB9EDE6.toInt()
 
         val pendingReplies = mutableSetOf<String>()
         val io = Executors.newSingleThreadExecutor()

@@ -51,9 +51,10 @@ data class AppIntentProfile(
 
 object AppIntentRegistry {
     val profiles = listOf(
+        AppIntentProfile("bitchord", "BitChord", listOf("com.music.bitchord"), aliases = listOf("bit chord")),
         AppIntentProfile("spotify", "Spotify", listOf("com.spotify.music"), "open.spotify.com", "spotify:search:{query}"),
         AppIntentProfile("youtube", "YouTube", listOf("com.google.android.youtube"), "www.youtube.com", "https://www.youtube.com/results?search_query={query}"),
-        AppIntentProfile("youtube music", "YouTube Music", listOf("com.google.android.apps.youtube.music"), "music.youtube.com", "https://music.youtube.com/search?q={query}"),
+        AppIntentProfile("youtube music", "YouTube Music", listOf("com.google.android.apps.youtube.music"), "music.youtube.com", "https://music.youtube.com/search?q={query}", aliases = listOf("yt music")),
         AppIntentProfile("maps", "Google Maps", listOf("com.google.android.apps.maps"), "www.google.com", "geo:0,0?q={query}"),
         AppIntentProfile("whatsapp", "WhatsApp", listOf("com.whatsapp", "com.whatsapp.w4b"), "wa.me"),
         AppIntentProfile("telegram", "Telegram", listOf("org.telegram.messenger", "org.thunderdog.challegram"), "t.me"),
@@ -148,6 +149,11 @@ object DirectCommandParser {
             "mute", "mute volume", "mute audio" -> return DirectAction.AdjustVolume(VolumeControl.MUTE)
             "unmute", "unmute volume", "unmute audio" -> return DirectAction.AdjustVolume(VolumeControl.UNMUTE)
         }
+        Regex("""^(?:play|listen to)\s+(.+?)(?:\s+(?:on|in)\s+(youtube music|yt music|youtube|spotify|bit ?chord))?$""", RegexOption.IGNORE_CASE)
+            .matchEntire(text)?.let { match ->
+                return DirectAction.PlayMedia(match.groupValues[1].trim(), match.groupValues[2].ifBlank { null })
+            }
+        if (lower == "open battery saver") return DirectAction.OpenSettings("battery")
         AudioCommandParser.parse(text)?.let { return DirectAction.Audio(it) }
         // Route natural audio commands locally before the Jev classifier can
         // mistake them for a request to open Android Quick Settings.
@@ -177,10 +183,6 @@ object DirectCommandParser {
         Regex("^(?:open|launch)\\s+(.+?)\\s+and\\s+(?:search(?: for)?|find)\\s+(.+)$", RegexOption.IGNORE_CASE)
             .find(text)?.let { match ->
                 return DirectAction.Search(match.groupValues[2].trim(), match.groupValues[1].trim())
-            }
-        Regex("^(?:play|listen to)\\s+(.+?)(?:\\s+(?:on|in)\\s+([a-z0-9 ]+))?$", RegexOption.IGNORE_CASE)
-            .find(text)?.let { match ->
-                return DirectAction.PlayMedia(match.groupValues[1].trim(), match.groupValues[2].trim().takeIf { it.isNotBlank() })
             }
         Regex("^(?:search(?: for)?|find)\\s+(.+?)(?:\\s+(?:on|in)\\s+([a-z0-9 ]+))?$", RegexOption.IGNORE_CASE)
             .find(text)?.let { match ->
@@ -364,8 +366,8 @@ class IntentActionRouter(private val context: Context) {
         is DirectAction.PlayStoreSearch -> playStoreSearch(action.query)
     }
 
-    internal fun playMedia(action: DirectAction.PlayMedia): DirectActionResult.MediaLaunch {
-        val defaultPlayer = if (action.app == null) MusicPrefs.defaultPlayer(context) else null
+    internal fun playMedia(action: DirectAction.PlayMedia, namedPackage: String? = null): DirectActionResult.MediaLaunch {
+        val defaultPlayer = if (action.app == null && namedPackage == null) MusicPrefs.defaultPlayer(context) else null
         val profile = AppIntentRegistry.find(action.app) ?: defaultPlayer?.let { player ->
             AppIntentRegistry.profiles.firstOrNull { player.packageName in it.packageNames }
         }
@@ -373,7 +375,7 @@ class IntentActionRouter(private val context: Context) {
             putExtra(SearchManager.QUERY, action.query)
             putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/audio")
         }
-        val targetPackage = defaultPlayer?.packageName ?: profile?.packageNames?.firstOrNull()
+        val targetPackage = namedPackage ?: defaultPlayer?.packageName ?: profile?.packageNames?.firstOrNull()
             ?: resolveMediaHandler(baseIntent)
             ?: return DirectActionResult.MediaLaunch(action.query, false, action.app)
         baseIntent.setPackage(targetPackage)
@@ -388,7 +390,7 @@ class IntentActionRouter(private val context: Context) {
             profile.packageNames.forEach { providerPackage ->
                 context.packageManager.getLaunchIntentForPackage(providerPackage)?.let(candidates::add)
             }
-        } else if (defaultPlayer != null) {
+        } else if (defaultPlayer != null || namedPackage != null) {
             context.packageManager.getLaunchIntentForPackage(targetPackage)?.let(candidates::add)
         }
         val player = profile?.displayName ?: MusicPrefs.playerLabel(context, targetPackage)

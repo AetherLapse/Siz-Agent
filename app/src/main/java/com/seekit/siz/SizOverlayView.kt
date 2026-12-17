@@ -1,6 +1,5 @@
 package com.seekit.siz
 
-import android.animation.LayoutTransition
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -57,6 +56,9 @@ class SizOverlayView(
 
     private val answerLabel = TextView(context)
     private val responseBody = TextView(context)
+    private val accessory = LinearLayout(context)
+    private var suggesting = false
+    internal var onTyping: (() -> Unit)? = null
     private val disclaimer = TextView(context)
     private val iconRow = LinearLayout(context)
     private val confirmationLabel = TextView(context)
@@ -81,10 +83,6 @@ class SizOverlayView(
         clipToPadding = false
         clipChildren = false
         setWillNotDraw(false)
-        layoutTransition = LayoutTransition().apply {
-            setDuration(240)
-            enableTransitionType(LayoutTransition.CHANGING)
-        }
         pillContent.apply {
             orientation = VERTICAL
             setPadding(contentPadding, contentPadding, contentPadding, contentPadding)
@@ -192,6 +190,7 @@ class SizOverlayView(
         }
         responseContent.addView(responseBody, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
+        responseContent.addView(accessory, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         disclaimer.apply {
             text = "Siz can make mistakes — check anything important."
             setTextColor(textSecondary)
@@ -319,12 +318,58 @@ class SizOverlayView(
 
     fun setAudioLevel(level: Float) = orb.setAudioLevel(level)
 
+    private fun clearAccessory() {
+        suggesting = false
+        accessory.removeAllViews()
+        responseBody.visibility = VISIBLE
+    }
+
+    fun resetSheet() {
+        responsePanel.animate().cancel()
+        clearAccessory()
+        displayedText = ""
+        responsePanel.visibility = GONE
+    }
+
+    fun cancelSuggestions() {
+        if (suggesting) resetSheet()
+    }
+
+    fun showSuggestions(choices: List<String>, submit: (String) -> Unit) {
+        if (expanded) return
+        clearAccessory()
+        suggesting = true
+        answerLabel.visibility = GONE
+        responseBody.text = "Try saying"
+        responseBody.textSize = 16f
+        responseBody.setTextColor(textPrimary)
+        accessory.addView(SuggestionChips(context, choices, submit), LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        disclaimer.visibility = GONE
+        iconRow.visibility = GONE
+        responseScroll.scrollTo(0, 0)
+        revealResponse()
+    }
+
+    fun showPlayer(controller: android.media.session.MediaController?, fallback: String, provider: String?) {
+        clearAccessory()
+        responseBody.visibility = GONE
+        disclaimer.visibility = GONE
+        val card = NowPlayingCard(context, controller, fallback) { track, source ->
+            val player = source ?: provider
+            answerLabel.text = player ?: "Now playing"
+            displayedText = "Playing: $track" + (player?.let { " on $it" } ?: "")
+        }
+        accessory.addView(card, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        responseScroll.scrollTo(0, 0)
+    }
+
     fun showProgress(message: String, append: Boolean = false) {
         if (message.isBlank()) return
         val plain = AnswerText.plain(
             if (append && displayedText.isNotBlank()) "$displayedText\n· $message" else message
         ).takeLast(4000)
         if (plain.isBlank()) return
+        clearAccessory()
         cancelConfirmation()
         answerLabel.visibility = View.GONE
         displayedText = plain
@@ -340,6 +385,7 @@ class SizOverlayView(
         if (message.isBlank()) return
         val body = styledAnswer(message)
         if (body.isBlank()) return
+        clearAccessory()
         cancelConfirmation()
         displayedText = AnswerText.plain(message)
         responseBody.setShadowLayer(dp(5f), 0f, dp(1f), 0xCC000000.toInt())
@@ -364,6 +410,7 @@ class SizOverlayView(
     fun hideResponse() {
         cancelConfirmation()
         responsePanel.animate().alpha(0f).translationY(dp(14f)).setDuration(180).withEndAction {
+            clearAccessory()
             responsePanel.visibility = View.GONE
             responsePanel.alpha = 1f
             responsePanel.translationY = 0f
@@ -450,6 +497,7 @@ class SizOverlayView(
 
     private fun setExpanded(value: Boolean) {
         if (expanded == value) return
+        if (value) onTyping?.invoke()
         expanded = value
         inputRow.visibility = if (value) View.VISIBLE else View.GONE
         onFocusChanged(value)

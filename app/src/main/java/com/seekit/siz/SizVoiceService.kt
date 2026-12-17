@@ -202,14 +202,42 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         }
     }
 
+    private val suggestions by lazy { SuggestionStore(this) }
+    private val suggestionWindow = SuggestionWindow()
+    private var pendingSuggestions: Runnable? = null
+    private fun suggest(token: Long) = Runnable {
+        if (!suggestionWindow.accepts(token) || !awake || commandInProgress || !recognitionWanted) return@Runnable
+        val choices = runCatching { suggestions.suggestions() }.getOrDefault(ListeningSuggestions.fallback)
+        val submit: (String) -> Unit = { text ->
+            if (suggestionWindow.accepts(token) && awake && !commandInProgress) handleTranscript(text)
+        }
+        overlay?.showSuggestions(choices, submit)
+        if (getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked) {
+            SizLockscreenActivity.prompt.value = SizLockscreenActivity.Prompt(choices, submit)
+        }
+    }
+
+    private fun cancelSuggestions() {
+        suggestionWindow.cancel()
+        pendingSuggestions?.let { main.removeCallbacks(it) }
+        pendingSuggestions = null
+        overlay?.cancelSuggestions()
+        SizLockscreenActivity.prompt.value = null
+    }
+
     private fun beginSession() {
         if (destroyed || awake || paused || callActive) return
+        suggestions.captureApp()
         sessionThreadId = chatStore.create().id
         reportedRecognitionErrors.clear()
         if (::wakeWord.isInitialized) wakeWord.stop()
         awake = true
         overlayDismissed = false
         showOverlay()
+        overlay?.resetSheet()
+        pendingSuggestions = suggest(suggestionWindow.start()).also {
+            main.postDelayed(it, ListeningSuggestions.DELAY_MS)
+        }
         setOverlayFocusable(false)
         updateState(VoiceOrbView.State.LISTENING, "Listening")
         updateNotification("Listening for one command")
@@ -280,6 +308,8 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         if (!awake) beginSession()
         val threadId = sessionThreadId ?: return
         if (!awake || text.isBlank()) return
+        cancelSuggestions()
+        runCatching { suggestions.remember(text) }
         if (commandInProgress) {
             recordEvent(Role.ERROR, "Previous command interrupted by a new request.")
             clearPendingCommand()
@@ -299,6 +329,16 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         listening = false
         updateState(VoiceOrbView.State.BREATHING, "Thinking")
         overlay?.showProgress("Understanding “${text.take(70)}”")
+        if (MediaDisplay.isQuery(text)) {
+            val current = browserPlayback.playingController(lastController)
+            if (current != null || audioIsPlaying()) {
+                showPlaying(current, null, null)
+            } else {
+                showSessionResponse("Nothing is playing right now.")
+                finishCommandSession()
+            }
+            return
+        }
         ExtensionCommandParser.parse(text)?.let { command ->
             executeExtension(command)
             return
@@ -541,12 +581,13 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
      * A command spoken from the lockscreen used to run invisibly: the overlay window cannot draw over the
      * keyguard, so the action happened and nothing appeared. A showWhenLocked activity carries the pill instead.
      */
-    private fun showOnLockscreen(text: String, badge: String) {
+    private fun showOnLockscreen(text: String, badge: String, controller: MediaController? = null) {
         val keyguard = getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager
         if (!keyguard.isKeyguardLocked) return
         runCatching {
             startActivity(
                 Intent(this, SizLockscreenActivity::class.java)
+                    .putExtra(SizLockscreenActivity.EXTRA_TOKEN, controller?.sessionToken)
                     .putExtra(SizLockscreenActivity.EXTRA_TEXT, text)
                     .putExtra(SizLockscreenActivity.EXTRA_LABEL, badge.ifBlank { "SIZ" })
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
@@ -566,6 +607,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     }
 
     private fun releaseThread() {
+        cancelSuggestions()
         clearPendingCommand()
         commandInProgress = false
         commandContext = ""
@@ -621,24 +663,43 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     }
 
     private fun executeDirectGoal(goal: String, action: DirectAction) {
+        if (action is DirectAction.ControlMedia && action.control == MediaControl.PLAY) {
+            val result = intentRouter.execute(action)
+            if (result is DirectActionResult.Unsupported) fail(result.reason)
+            else verifyPlayback(DirectActionResult.MediaLaunch("music", false, null), lastController)
+            return
+        }
         if (action !is DirectAction.PlayMedia) {
             launchDirectGoal(goal, action)
             return
         }
 
-        val defaultPlayer = if (action.app == null) MusicPrefs.defaultPlayer(this) else null
-        val preferred = defaultPlayer?.packageName ?: AppIntentRegistry.find(action.app)?.packageNames?.firstOrNull()
+        val profile = AppIntentRegistry.find(action.app)
+        val suffix = if (action.app == null) Regex("""^(.+)\s+(?:on|in)\s+(.+)$""", RegexOption.IGNORE_CASE)
+            .matchEntire(action.query) else null
+        val name = action.app ?: suffix?.groupValues?.get(2)
+        val thirdParty = if (profile == null && name != null) browserPlayback.namedPackage(name) else null
+        if (action.app != null && profile == null && thirdParty == null) {
+            verifyPlayback(DirectActionResult.MediaLaunch(action.query, false, action.app))
+            return
+        }
+        val request = if (thirdParty != null && suffix != null) action.copy(query = suffix.groupValues[1], app = name) else action
+        val preferred = thirdParty ?: profile?.packageNames?.firstOrNull() ?: MusicPrefs.defaultPlayer(this)?.packageName
+        fun fallback() {
+            if (thirdParty == null) executeDirectMediaByIntent(request)
+            else verifyPlayback(intentRouter.playMedia(request, thirdParty))
+        }
         val token = epoch.current()
         updateState(VoiceOrbView.State.CONNECTING, "Starting playback")
-        overlay?.showProgress("Starting ${action.query}", append = true)
-        browserPlayback.play(action.query, preferred, requirePreferred = defaultPlayer != null) { controller ->
+        overlay?.showProgress("Starting ${request.query}", append = true)
+        browserPlayback.play(request.query, preferred) { controller ->
             if (!awake || !epoch.accepts(token)) return@play
             if (controller == null) {
-                executeDirectMediaByIntent(action)
+                fallback()
             } else {
                 val player = MusicPrefs.playerLabel(this, controller.packageName)
-                verifyPlayback(DirectActionResult.MediaLaunch(action.query, false, player), controller) {
-                    executeDirectMediaByIntent(action)
+                verifyPlayback(DirectActionResult.MediaLaunch(request.query, false, player), controller) {
+                    fallback()
                 }
             }
         }
@@ -713,6 +774,10 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                 }
             }
             is DirectActionResult.Unsupported -> {
+                if (action is DirectAction.ControlMedia) {
+                    fail(result.reason)
+                    return
+                }
                 diagnostics.record("Direct action unavailable: ${result.reason}")
                 overlay?.showProgress("Direct route unavailable — using screen controls", append = true)
                 if (planner.isConfigured()) {
@@ -902,6 +967,21 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         getSystemService(AudioManager::class.java)?.isMusicActive == true
     }.getOrDefault(false)
 
+    private var lastController: MediaController? = null
+
+    private fun showPlaying(current: MediaController?, query: String?, provider: String?) {
+        lastController = current
+        val metadata = runCatching { current?.metadata?.description }.getOrNull()
+        val title = metadata?.title?.toString()?.takeIf { it.isNotBlank() } ?: query ?: "Unknown track"
+        val player = current?.let { MusicPrefs.playerLabel(this, it.packageName) } ?: provider
+        val message = "Playing: $title" + (player?.let { " on $it" } ?: "")
+        recordEvent(Role.ACTION, message)
+        overlay?.showResponse(message, "SIZ · NOW PLAYING")
+        overlay?.showPlayer(current, title, player)
+        showOnLockscreen(message, "SIZ · NOW PLAYING", current)
+        finishCommandSession()
+    }
+
     private fun verifyPlayback(
         launch: DirectActionResult.MediaLaunch,
         controller: MediaController? = null,
@@ -911,13 +991,13 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         val token = epoch.current()
         overlay?.showProgress("Checking playback", append = true)
         executor.execute {
-            var playingPackage: String?
+            var active: MediaController?
             var playing: Boolean
             var remaining: Long
             do {
                 if (Thread.currentThread().isInterrupted) return@execute
-                playingPackage = browserPlayback.playingPackage(controller)
-                playing = playingPackage != null || audioIsPlaying()
+                active = browserPlayback.playingController(controller)
+                playing = active != null || audioIsPlaying()
                 remaining = deadline - SystemClock.elapsedRealtime()
                 if (!playing && remaining > 0) {
                     SystemClock.sleep(minOf(remaining, MediaVerification.AUDIO_POLL_MS))
@@ -925,23 +1005,22 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             } while (!playing && remaining > 0)
 
             val outcome = MediaVerification.decide(launch.launched, playing, remaining <= 0)
-            val player = playingPackage?.let { MusicPrefs.playerLabel(this, it) } ?: launch.player
+            val player = launch.player
             main.post {
                 if (!awake || !epoch.accepts(token)) return@post
                 when (outcome) {
                     PlaybackOutcome.PLAYING -> {
-                        diagnostics.record("Playback verified on ${player ?: "the active player"}")
-                        showSessionResponse("Playing ${launch.query} on ${player ?: "your media app"}", "SIZ · COMPLETE", Role.ACTION)
-                        finishCommandSession()
+                        diagnostics.record("Playback verified by session or system audio")
+                        showPlaying(active ?: controller, launch.query, player)
                     }
                     PlaybackOutcome.OPENED -> {
-                        showSessionResponse("Opened ${player ?: "your media app"} for ${launch.query} - tap the result", "SIZ · OPENED", Role.ACTION)
+                        showSessionResponse("Opened ${player ?: "your media app"} for ${launch.query} — tap the result", "SIZ · OPENED", Role.ACTION)
                         finishCommandSession()
                     }
                     PlaybackOutcome.FAILED -> when {
                         onMissing != null -> onMissing()
-                        player != null -> fail("Could not start playback. Is $player installed and signed in?")
-                        else -> fail("Could not start playback. Install a music player or name one in your command.")
+                        player != null -> fail("Couldn't start playback. Is $player installed and signed in?")
+                        else -> fail("Couldn't start playback. Install a music player or name one in your command.")
                     }
                 }
             }
@@ -949,7 +1028,8 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     }
 
     private fun isYouTube(action: DirectAction.PlayMedia): Boolean =
-        AppIntentRegistry.find(action.app)?.id == "youtube"
+        AppIntentRegistry.find(action.app)?.id == "youtube" ||
+            (action.app == null && MusicPrefs.defaultPlayer(this)?.packageName == "com.google.android.youtube")
 
     private fun directActionKey(action: DirectAction): String = when (action) {
         is DirectAction.PlayMedia -> "play_media:${action.query.lowercase(Locale.ROOT)}:${action.app.orEmpty().lowercase(Locale.ROOT)}"
@@ -1214,6 +1294,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         val view = SizOverlayView(this, onSubmit = { processCommand(it) }, onFocusChanged = ::setOverlayFocusable,
             onToggle = ::togglePaused, onDismiss = ::dismissOverlay,
             onSpeak = { text -> runCatching { tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, ANSWER_UTTERANCE) } })
+        view.onTyping = ::cancelSuggestions
         view.onConfirmationCancelled = {
             if (awake) endSession("Confirmation cancelled.")
         }
@@ -1340,7 +1421,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     private fun toast(message: String, long: Boolean = false) = main.post { Toast.makeText(this, message, if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show() }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
-    override fun onPartialResults(results: Bundle?) = Unit
+    override fun onPartialResults(results: Bundle?) = cancelSuggestions()
     override fun onResults(results: Bundle?) {
         listening = false
         if (!awake || !recognitionWanted) return
@@ -1348,6 +1429,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             ?.firstOrNull()
         if (transcript != null) {
+            cancelSuggestions()
             handleTranscript(transcript)
         } else if (awake) {
             restartListening()
@@ -1369,10 +1451,10 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) recoverRecognizer() else restartListening(if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) 100 else 700)
     }
     override fun onReadyForSpeech(params: Bundle?) { if (awake) updateState(VoiceOrbView.State.LISTENING, "Listening") }
-    override fun onBeginningOfSpeech() = Unit
+    override fun onBeginningOfSpeech() = cancelSuggestions()
     override fun onRmsChanged(rmsdB: Float) { overlay?.setAudioLevel(rmsdB) }
     override fun onBufferReceived(buffer: ByteArray?) = Unit
-    override fun onEndOfSpeech() { listening = false; if (awake) updateState(VoiceOrbView.State.BREATHING, "Thinking") }
+    override fun onEndOfSpeech() { cancelSuggestions(); listening = false; if (awake) updateState(VoiceOrbView.State.BREATHING, "Thinking") }
     override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
     override fun onInit(status: Int) {

@@ -13,6 +13,7 @@ import android.provider.Settings
 import android.service.voice.VoiceInteractionService
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -24,7 +25,38 @@ import com.seekit.siz.databinding.ActivityMainBinding
 class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var shell: SizAppShell
-    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        updateSetupUi()
+    }
+    private val permissionUpdates = mutableListOf<() -> Unit>()
+
+    private fun granted(permission: String) =
+        ContextCompat.checkSelfPermission(this, permission) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    private fun runtimeAccess(label: String, description: String, vararg names: String, essential: Boolean = false): BeamButton {
+        val prefs = getSharedPreferences("siz", MODE_PRIVATE)
+        fun missing() = names.filterNot(::granted)
+        fun prompt() = PermissionPrompt.decide(
+            missing(), { prefs.getBoolean("asked.$it", false) }, ::shouldShowRequestPermissionRationale,
+        )
+        val button = shell.addPermissionControl(label, description, essential) {
+            if (prompt() != PermissionPrompt.REQUEST) {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            } else {
+                val pending = missing()
+                prefs.edit().apply { pending.forEach { putBoolean("asked.$it", true) } }.apply()
+                permissions.launch(pending.toTypedArray())
+            }
+        }
+        permissionUpdates.add {
+            button.text = when (prompt()) {
+                PermissionPrompt.GRANTED -> "✓ $label"
+                PermissionPrompt.SETTINGS -> "$label in Settings"
+                PermissionPrompt.REQUEST -> label
+            }
+        }
+        return button
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,26 +68,36 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         binding.versionLabel.text = "v${packageManager.getPackageInfo(packageName, 0).versionName}"
         shell = SizAppShell(this, binding, savedInstanceState)
-        shell.addPermissionControl("Allow contacts and calling", "For confirmed direct calls to a uniquely matched saved contact. Android may still ask which SIM to use.") {
-            permissions.launch(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.READ_PHONE_STATE))
+        val microphone = runtimeAccess("Microphone", "Listen for “Sis” and hear your voice commands.",
+            Manifest.permission.RECORD_AUDIO, essential = true)
+        if (Build.VERSION.SDK_INT >= 33) {
+            runtimeAccess("Service notifications", "Show the listening status in your notification shade. Optional.",
+                Manifest.permission.POST_NOTIFICATIONS, essential = true)
         }
-        shell.addPermissionControl("Enable notification access", "Read current notification previews on request and confirm replies using the app's reply action.") {
+        runtimeAccess("Contacts and calls", "Call a saved contact after confirmation and check available SIMs.",
+            Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.READ_PHONE_STATE)
+        runtimeAccess("Camera for flashlight", "Use the torch for flashlight commands.", Manifest.permission.CAMERA)
+        val notifications = shell.addPermissionControl("Notification access",
+            "Read notification previews on request and confirm replies.") {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }
-        shell.addPermissionControl("Allow device settings", "Required for confirmed brightness and rotation changes.") {
+        val device = shell.addPermissionControl("Device settings", "Change brightness and rotation after confirmation.") {
             startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName")))
         }
-        shell.addPermissionControl("Allow flashlight", "Camera permission controls the flashlight; Siz does not use the camera for screen vision.") {
-            permissions.launch(arrayOf(Manifest.permission.CAMERA))
+        permissionUpdates.add {
+            val access = packageName in NotificationManagerCompat.getEnabledListenerPackages(this)
+            notifications.text = if (access) "✓ Notification access" else "Notification access"
+            device.text = if (Settings.System.canWrite(this)) "✓ Device settings" else "Device settings"
         }
         setContentView(shell.root)
-        ViewCompat.setOnApplyWindowInsetsListener(shell.root) { view, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(shell.root) { _, insets ->
             val safeArea = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or
                     WindowInsetsCompat.Type.ime()
             )
             val density = resources.displayMetrics.density
-            view.updatePadding(
+            shell.setKeyboardVisible(insets.isVisible(WindowInsetsCompat.Type.ime()))
+            shell.contentArea.updatePadding(
                 left = safeArea.left,
                 top = safeArea.top + (10 * density).toInt(),
                 right = safeArea.right,
@@ -119,13 +161,14 @@ class MainActivity : AppCompatActivity() {
             updateSetupUi()
         }
         binding.startButton.setOnClickListener {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                requestRuntimePermissions()
+            if (!granted(Manifest.permission.RECORD_AUDIO)) {
+                microphone.performClick()
                 binding.statusText.text = "Grant microphone access, then tap Start again."
                 return@setOnClickListener
             }
             if (!Settings.canDrawOverlays(this)) {
-                binding.statusText.text = "Allow the Siz status pill first."
+                binding.overlayButton.performClick()
+                binding.statusText.text = "Allow the Siz status pill, then tap Start again."
                 return@setOnClickListener
             }
             startForegroundService(Intent(this, SizVoiceService::class.java))
@@ -208,13 +251,8 @@ class MainActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
     }
 
-    private fun requestRuntimePermissions() {
-        val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO)
-        if (Build.VERSION.SDK_INT >= 33) wanted += Manifest.permission.POST_NOTIFICATIONS
-        permissions.launch(wanted.toTypedArray())
-    }
-
     private fun updateSetupUi() {
+        permissionUpdates.forEach { it() }
         binding.overlayButton.text = if (Settings.canDrawOverlays(this)) {
             "✓ Overlay allowed"
         } else {

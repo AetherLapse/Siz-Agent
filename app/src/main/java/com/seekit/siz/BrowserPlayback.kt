@@ -32,14 +32,30 @@ class BrowserPlayback(private val context: Context) {
     fun play(
         query: String,
         preferredPackage: String?,
-        requirePreferred: Boolean,
         onResult: (MediaController?) -> Unit,
     ) {
+        // An already-connected player may support search even without an exported browser service.
+        if (preferredPackage != null) {
+            val live = sessions().firstOrNull { it.packageName == preferredPackage }
+            if (live != null && runCatching {
+                    val actions = live.playbackState?.actions ?: 0L
+                    if (actions and PlaybackState.ACTION_PLAY_FROM_SEARCH == 0L) false else {
+                        live.transportControls.playFromSearch(query, null)
+                        true
+                    }
+                }.getOrDefault(false)) {
+                onResult(live)
+                return
+            }
+        }
         val services = browserServices()
         val preferred = services.firstOrNull { it.packageName == preferredPackage }
-        val component = if (requirePreferred) preferred else preferred
-            ?: services.firstOrNull { MediaProviderPicker.isInstantPlay(it.packageName, appLabel(it.packageName)) }
-            ?: services.firstOrNull { it.packageName in KNOWN_PROVIDERS }
+        val component = if (preferredPackage != null) {
+            preferred
+        } else {
+            services.firstOrNull { MediaProviderPicker.isInstantPlay(it.packageName, appLabel(it.packageName)) }
+                ?: services.firstOrNull { it.packageName in KNOWN_PROVIDERS }
+        }
         if (component == null) {
             onResult(null)
             return
@@ -94,13 +110,24 @@ class BrowserPlayback(private val context: Context) {
     }
 
     /** Reuse the controller from playFromSearch, with active sessions available through notification access. */
-    fun playingPackage(controller: MediaController?): String? {
-        if (controller != null && isPlaying(controller)) return controller.packageName
-        val sessions = runCatching {
-            val listener = ComponentName(context, NotificationAccessService::class.java)
-            context.getSystemService(MediaSessionManager::class.java)?.getActiveSessions(listener).orEmpty()
+    fun playingController(controller: MediaController? = null): MediaController? {
+        if (controller != null && isPlaying(controller)) return controller
+        return sessions().firstOrNull(::isPlaying)
+    }
+
+    private fun sessions(): List<MediaController> = runCatching {
+        val listener = ComponentName(context, NotificationAccessService::class.java)
+        context.getSystemService(MediaSessionManager::class.java)?.getActiveSessions(listener).orEmpty()
+    }.getOrDefault(emptyList())
+
+    /** Resolve an exact third-party player name without treating "in the dark" as an app. */
+    fun namedPackage(name: String): String? {
+        val handlers = runCatching {
+            val intent = android.content.Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
+            context.packageManager.queryIntentActivities(intent, 0).map { it.activityInfo.packageName }
         }.getOrDefault(emptyList())
-        return sessions.firstOrNull(::isPlaying)?.packageName
+        return (sessions().map { it.packageName } + browserServices().map { it.packageName } + handlers)
+            .distinct().firstOrNull { appLabel(it).equals(name, ignoreCase = true) }
     }
 
     private fun isPlaying(controller: MediaController): Boolean = runCatching {

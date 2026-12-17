@@ -3,7 +3,7 @@ package com.seekit.siz
 /** Remove trailing courtesy only after a named media provider; preserve actual song and message text. */
 internal object CommandText {
     private val providerCourtesy = Regex(
-        """\s+(on|in)\s+(youtube music|youtube|spotify)(?:\s+for me)?(?:\s+please)?[.!?]?$""",
+        """\s+(on|in)\s+(youtube music|yt music|youtube|spotify|bit ?chord)(?:\s+for me)?(?:\s+please)?[.!?]?$""",
         RegexOption.IGNORE_CASE,
     )
 
