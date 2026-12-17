@@ -7,12 +7,15 @@ import com.example.liquidglass.GlassMaterial
 import com.example.liquidglass.LiquidGlassView
 
 /** Measure the content first so the lens always gets exact bounds, even after expansion. */
-internal class AppGlass(context: Context, content: View, radius: Int = 22) : FrameLayout(context) {
+internal class AppGlass(context: Context, content: View, radius: Int = 22, isDock: Boolean = false) : FrameLayout(context) {
     private val density = resources.displayMetrics.density
     private val lens = LiquidGlassView(context).apply {
-        material = GlassMaterial.REGULAR
+        material = GlassMaterial.CLEAR
         cornerRadius = radius * density
-        glassTint = 0x22FFFFFF
+        glassTint = if (isDock) 0x16FFFFFF else 0x20FFFFFF
+        alpha = if (isDock) .54f else .68f
+        enableShadow = false
+        blurAmount = if (isDock) 5f else 3f
         enableAdaptiveTint = false
         enableDynamicBackground = true
         enablePressEffect = false
@@ -25,11 +28,18 @@ internal class AppGlass(context: Context, content: View, radius: Int = 22) : Fra
     init {
         addView(lens, LayoutParams(0, 0))
         addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        updateRefraction(GlassPrefs.sdfEnabled(context))
+        updateEffects()
     }
 
-    fun updateRefraction(enabled: Boolean) {
-        lens.refractionHeight = if (enabled) 14 * density else 0f
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        // Sampling the entire window captures text and controls a second time as a blurred halo.
+        lens.backdropSource = rootView.findViewWithTag<DotBackdrop>(DotBackdrop.SOURCE)
+    }
+
+    fun updateEffects() {
+        lens.enableBackdropBlur = GlassPrefs.liveBlurEnabled(context)
+        lens.refractionHeight = if (GlassPrefs.sdfEnabled(context)) 14 * density else 0f
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

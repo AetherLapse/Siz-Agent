@@ -402,6 +402,13 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         }
     }
 
+    private fun finishDeviceResult(result: DeviceResult, role: Role = Role.ACTION) {
+        recordEvent(role, result.summary)
+        overlay?.showDeviceResult(result)
+        showOnLockscreen(result.summary, "SIZ · ${result.title.uppercase()}")
+        finishCommandSession()
+    }
+
     private fun extensionResult(result: Result<String>, role: Role = Role.ACTION) {
         result.fold(onSuccess = {
             showSessionResponse(it, role = role)
@@ -505,9 +512,15 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                     "Opened Android app info for ${profile.displayName}; changes require your action."
                 })
             }
-            ExtensionCommand.Battery -> extensionResult(runCatching { localTools.battery() }, Role.ANSWER)
+            ExtensionCommand.Battery -> runCatching { localTools.battery() }.fold(
+                onSuccess = { finishDeviceResult(it, Role.ANSWER) },
+                onFailure = { fail("Battery information is unavailable.") },
+            )
             is ExtensionCommand.Brightness, is ExtensionCommand.Rotation, is ExtensionCommand.Torch -> {
-                extensionResult(runCatching { localTools.change(command) })
+                runCatching { localTools.change(command) }.fold(
+                    onSuccess = { finishDeviceResult(DeviceResult.device(command, it)) },
+                    onFailure = { fail(it.message ?: "Device setting unavailable.") },
+                )
             }
         }
     }
@@ -769,12 +782,11 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                     recordEvent(Role.ACTION, "${result.description} · request accepted")
                     continueAfterDirectLaunch(run, beforeScreen)
                 } else {
-                    showSessionResponse(result.description, "SIZ · DIRECT ACTION", Role.ACTION)
-                    finishCommandSession()
+                    finishDeviceResult(DeviceResult.direct(action, result.description))
                 }
             }
             is DirectActionResult.Unsupported -> {
-                if (action is DirectAction.ControlMedia) {
+                if (action is DirectAction.ControlMedia || action is DirectAction.SetAlarm || action is DirectAction.SetTimer) {
                     fail(result.reason)
                     return
                 }
@@ -941,8 +953,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                     recordEvent(Role.ACTION, "${result.description} · request accepted")
                     continueAfterDirectLaunch(run, beforeScreen)
                 } else {
-                    showSessionResponse(result.description, "SIZ · DIRECT ACTION", Role.ACTION)
-                    finishCommandSession()
+                    finishDeviceResult(DeviceResult.direct(action, result.description))
                 }
             }
             is DirectActionResult.Unsupported -> {
@@ -1289,6 +1300,15 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         finishCommandSession()
     }
 
+    private fun overlayWidth() = minOf(dp(480), resources.displayMetrics.widthPixels)
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val params = overlayParams ?: return
+        params.width = overlayWidth()
+        overlay?.let { windowManager.updateViewLayout(it, params) }
+    }
+
     private fun showOverlay() {
         if (overlayDismissed || overlay != null || !Settings.canDrawOverlays(this)) return
         val view = SizOverlayView(this, onSubmit = { processCommand(it) }, onFocusChanged = ::setOverlayFocusable,
@@ -1299,7 +1319,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             if (awake) endSession("Confirmation cancelled.")
         }
         val params = WindowManager.LayoutParams(
-            dp(350), WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayWidth(), WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             (if (awake || callActive) WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE else 0) or
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED,

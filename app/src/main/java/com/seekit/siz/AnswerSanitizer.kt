@@ -36,6 +36,8 @@ object AnswerSanitizer {
      */
     fun usable(raw: String, fallback: String = "Hey — what do you need?"): String {
         val cleaned = clean(raw)
-        return if (isDegraded(cleaned)) fallback else cleaned
+        // Short, unpunctuated results (numbers, device states, song titles) are often complete.
+        val damaged = safetyBlock.containsMatchIn(raw) || controlTags.containsMatchIn(raw) || otherTags.containsMatchIn(raw)
+        return if (cleaned.isBlank() || (damaged && isDegraded(cleaned))) fallback else cleaned
     }
 }

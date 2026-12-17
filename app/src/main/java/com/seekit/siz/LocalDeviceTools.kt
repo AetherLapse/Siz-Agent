@@ -17,10 +17,11 @@ class LocalDeviceTools(private val context: Context) {
     private fun allowed(permission: String) = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
     private fun unlocked() = !context.getSystemService(KeyguardManager::class.java).isDeviceLocked
 
-    fun battery(): String {
+    internal fun battery(): DeviceResult {
         val manager = context.getSystemService(BatteryManager::class.java)
         val level = manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-        return if (level in 0..100) "Battery $level% · ${if (manager.isCharging) "charging" else "not charging"}" else "Battery level is unavailable."
+        val saver = context.getSystemService(android.os.PowerManager::class.java).isPowerSaveMode
+        return DeviceResult.battery(level, manager.isCharging, saver)
     }
 
     fun change(command: ExtensionCommand): String {

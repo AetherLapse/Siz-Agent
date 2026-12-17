@@ -2,6 +2,8 @@ package com.seekit.siz
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.res.ColorStateList
+import android.view.Gravity
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -34,7 +36,7 @@ internal class NowPlayingCard(
     private val cover = ImageView(context).apply {
         background = GradientDrawable().apply {
             setColor(0x33FFFFFF)
-            cornerRadius = dp(16).toFloat()
+            cornerRadius = dp(20).toFloat()
         }
         clipToOutline = true
     }
@@ -44,11 +46,13 @@ internal class NowPlayingCard(
         maxLines = 2
         ellipsize = android.text.TextUtils.TruncateAt.END
     }
-    private val title = line(17f).apply { setTypeface(typeface, Typeface.BOLD) }
-    private val artist = line(14f)
+    private val title = line(19f).apply { setTypeface(typeface, Typeface.BOLD) }
+    private val artist = line(15f).apply { maxLines = 1 }
     private val time = line(12f)
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
         max = 1000
+        progressTintList = ColorStateList.valueOf(0xFFB5EDE3.toInt())
+        progressBackgroundTintList = ColorStateList.valueOf(0x30FFFFFF)
     }
     private val controls = LinearLayout(context)
     private val toggle: ImageButton
@@ -66,31 +70,52 @@ internal class NowPlayingCard(
     }
 
     init {
-        setPadding(0, dp(8), 0, 0)
-        addView(cover, LayoutParams(dp(64), dp(64)))
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, dp(12), 0, dp(12))
+        addView(cover, LayoutParams(dp(128), dp(128)))
         val info = LinearLayout(context).apply { orientation = VERTICAL }
-        addView(info, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(14) })
+        addView(info, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(16) })
         info.addView(title)
-        info.addView(artist)
-        info.addView(time)
-        info.addView(progress, LayoutParams(LayoutParams.MATCH_PARENT, dp(8)))
-        info.addView(controls)
-        button(android.R.drawable.ic_media_previous, "Previous track") { skipToPrevious() }
-        toggle = button(android.R.drawable.ic_media_play, "Play") {
+        info.addView(artist, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(3) })
+        info.addView(progress, LayoutParams(LayoutParams.MATCH_PARENT, dp(8)).apply { topMargin = dp(12) })
+        info.addView(time, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) })
+        info.addView(controls, LayoutParams(LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(10) })
+        button(R.drawable.ic_track_previous, "Previous track") { skipToPrevious() }
+        toggle = button(R.drawable.ic_track_play, "Play") {
             if (state?.state == PlaybackState.STATE_PLAYING) pause() else play()
+        }.apply {
+            setColorFilter(Color.BLACK)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.WHITE)
+            }
         }
-        button(android.R.drawable.ic_media_next, "Next track") { skipToNext() }
+        button(R.drawable.ic_track_next, "Next track") { skipToNext() }
     }
 
-    private fun button(icon: Int, label: String, action: MediaController.TransportControls.() -> Unit) =
-        ImageButton(context).apply {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = MeasureSpec.getSize(widthMeasureSpec)
+        // Reserve three 48dp controls before sizing the cover on narrower phones.
+        val side = minOf(dp(150), (width * .4f).toInt(), (width - dp(160)).coerceAtLeast(0))
+        cover.layoutParams.width = side
+        cover.layoutParams.height = side
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
+    private fun button(icon: Int, label: String, action: MediaController.TransportControls.() -> Unit): ImageButton {
+        val frame = android.widget.FrameLayout(context)
+        controls.addView(frame, LayoutParams(0, dp(48), 1f))
+        return ImageButton(context).apply {
             setImageResource(icon)
+            scaleType = ImageView.ScaleType.CENTER
+            setPadding(0, 0, 0, 0)
             setColorFilter(Color.WHITE)
             contentDescription = label
             setBackgroundColor(Color.TRANSPARENT)
             setOnClickListener { runCatching { controller?.transportControls?.action() } }
-            controls.addView(this, LayoutParams(dp(48), dp(48)))
+            frame.addView(this, android.widget.FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER))
         }
+    }
 
     private fun metadata(data: MediaMetadata?) {
         val description = data?.description
@@ -106,7 +131,7 @@ internal class NowPlayingCard(
             cover.setImageBitmap(image)
         } else {
             cover.scaleType = ImageView.ScaleType.CENTER_INSIDE
-            cover.setImageResource(android.R.drawable.ic_media_play)
+            cover.setImageResource(R.drawable.ic_track_play)
         }
         duration = data?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0
         time.visibility = if (duration > 0) VISIBLE else GONE
@@ -116,7 +141,7 @@ internal class NowPlayingCard(
 
     private fun refresh() {
         val playing = state?.state == PlaybackState.STATE_PLAYING
-        toggle.setImageResource(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
+        toggle.setImageResource(if (playing) R.drawable.ic_track_pause else R.drawable.ic_track_play)
         toggle.contentDescription = if (playing) "Pause" else "Play"
         controls.visibility = if (controller == null) GONE else VISIBLE
         main.removeCallbacks(ticker)

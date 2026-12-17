@@ -42,7 +42,7 @@ object ExtensionCommandParser {
             return ExtensionCommand.Screen(it.groupValues[1].trim())
         }
         return when (text.lowercase()) {
-            "battery", "battery level", "what's my battery", "check battery" -> ExtensionCommand.Battery
+            "battery", "battery level", "what's my battery", "check battery", "check the battery", "check my battery", "check the battery level", "check battery level" -> ExtensionCommand.Battery
             "read notifications", "read my notifications" -> ExtensionCommand.Notifications(false)
             "summarize notifications", "summarise notifications", "summarize my notifications" -> ExtensionCommand.Notifications(true)
             else -> if (isScreenRequest(text)) ExtensionCommand.Screen() else null

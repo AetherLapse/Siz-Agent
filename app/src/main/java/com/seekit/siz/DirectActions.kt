@@ -204,8 +204,9 @@ object DirectCommandParser {
             .find(text)?.let { return DirectAction.InstagramProfile(it.groupValues[1]) }
         Regex("^(?:email|mail)\\s+([a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,})(?:\\s+(?:about|subject)\\s+(.+))?$", RegexOption.IGNORE_CASE)
             .find(text)?.let { return DirectAction.Email(it.groupValues[1], it.groupValues.getOrElse(2) { "" }.trim()) }
-        parseTimer(text)?.let { return it }
-        parseAlarm(text)?.let { return it }
+        val clockText = text.trimEnd('.', '!', '?').replace(Regex("""([ap])\.m$""", RegexOption.IGNORE_CASE), "$1m")
+        parseTimer(clockText)?.let { return it }
+        parseAlarm(clockText)?.let { return it }
         Regex("""^(?:add|create|schedule)\s+(.+?)\s+(?:to|in|on)\s+(?:my\s+)?calendar$""", RegexOption.IGNORE_CASE)
             .find(text)?.groupValues?.get(1)?.trim()?.let { return DirectAction.CalendarEvent(it) }
         Regex("""^share(?:\s+(?:the\s+)?text)?\s+(.+)$""", RegexOption.IGNORE_CASE)

@@ -1,9 +1,6 @@
 package com.seekit.siz
 
-import android.app.WallpaperManager
 import android.content.res.ColorStateList
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -31,13 +28,12 @@ class SizAppShell(
     private fun px(value: Int) = (value * density).toInt()
     val root = FrameLayout(context)
     val contentArea = FrameLayout(context)
-    private var refreshWallpaperBlur: (() -> Unit)? = null
-    private val backdrop = wallpaperBackdrop()
+    private val backdrop = DotBackdrop(context)
     private val tabs = arrayOf("Commands", "Chat", "Settings")
     private val tabIcons = Array(tabs.size) { ImageView(context) }
     private val tabFrames = Array(tabs.size) { FrameLayout(context) }
     private val dock = LinearLayout(context).apply { setPadding(px(6), px(6), px(6), px(6)) }
-    private val navGlass = AppGlass(context, dock, 32)
+    private val navGlass = AppGlass(context, dock, 32, isDock = true)
     private var selectedTab = 0
     private val chatBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() = chat.showList()
@@ -98,7 +94,6 @@ class SizAppShell(
 
     init {
         root.addView(backdrop)
-        root.addView(View(context).apply { setBackgroundColor(0x750B0A16) })
         root.addView(contentArea)
         pages.forEach { contentArea.addView(it) }
         settings.addView(stepTitle)
@@ -136,11 +131,10 @@ class SizAppShell(
         extras.addView(section("APPEARANCE"))
         extras.card(glassSwitch("Glass refraction", "Bend the backdrop along glass edges.", GlassPrefs.sdfEnabled(context)) {
             GlassPrefs.setSdfEnabled(context, it)
-            updateGlass(root, it)
-        }, glassSwitch("Wallpaper blur", "Soften the wallpaper behind Siz.", GlassPrefs.liveBlurEnabled(context),
-            supported = refreshWallpaperBlur != null) {
+            updateGlass(root)
+        }, glassSwitch("Glass blur", "Soften the dots behind glass.", GlassPrefs.liveBlurEnabled(context)) {
             GlassPrefs.setLiveBlurEnabled(context, it)
-            refreshWallpaperBlur?.invoke()
+            updateGlass(root)
         })
         extras.addView(section("MUSIC"))
         extras.addView(AppGlass(context, defaultPlayerRow()), gap().apply { height = px(76) })
@@ -183,9 +177,9 @@ class SizAppShell(
         chat.setPadding(chat.paddingLeft, chat.paddingTop, chat.paddingRight, px(if (visible) 4 else 88))
     }
 
-    private fun updateGlass(view: View, enabled: Boolean) {
-        if (view is AppGlass) view.updateRefraction(enabled)
-        if (view is ViewGroup) repeat(view.childCount) { updateGlass(view.getChildAt(it), enabled) }
+    private fun updateGlass(view: View) {
+        if (view is AppGlass) view.updateEffects()
+        if (view is ViewGroup) repeat(view.childCount) { updateGlass(view.getChildAt(it)) }
     }
 
     private fun showSetup(index: Int) {
@@ -217,40 +211,6 @@ class SizAppShell(
         if (!setup) {
             settings.removeView(steps.last())
             settings.addView(steps.last(), 2)
-        }
-    }
-
-    private fun wallpaperBackdrop() = ImageView(context).apply {
-        scaleType = ImageView.ScaleType.CENTER_CROP
-        background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-            intArrayOf(0xFF514589.toInt(), 0xFF182242.toInt(), 0xFF257A81.toInt()))
-        val wallpaper = runCatching { WallpaperManager.getInstance(context).drawable }.getOrNull()
-        setImageDrawable(wallpaper)
-        if (GlassPrefs.supportsWallpaperBlur(wallpaper != null)) {
-            // Bake the wallpaper blur into the image so drawing it into a glass capture preserves its appearance.
-            var revision = 0
-            fun updateBlur() {
-                val current = ++revision
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                setImageDrawable(wallpaper)
-                if (!GlassPrefs.liveBlurEnabled(context) || width <= 0 || height <= 0) return
-                val snapshot = Bitmap.createBitmap(
-                    GlassMath.reducedSize(width), GlassMath.reducedSize(height), Bitmap.Config.ARGB_8888,
-                )
-                val canvas = Canvas(snapshot)
-                canvas.scale(snapshot.width.toFloat() / width, snapshot.height.toFloat() / height)
-                if (runCatching { draw(canvas) }.isFailure) return
-                GlassBlur.request(snapshot, width, height, sigma = 42f * density) { blurred ->
-                    if (blurred != null && current == revision) {
-                        scaleType = ImageView.ScaleType.FIT_XY
-                        setImageBitmap(blurred)
-                    }
-                }
-            }
-            refreshWallpaperBlur = ::updateBlur
-            addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
-                if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) updateBlur()
-            }
         }
     }
 
@@ -399,7 +359,7 @@ class SizAppShell(
             frame.isSelected = active
             frame.background = if (active) {
                 GradientDrawable().apply {
-                    setColor(0x36FFFFFF)
+                    setColor(0x24FFFFFF)
                     cornerRadius = px(26).toFloat()
                 }
             } else null

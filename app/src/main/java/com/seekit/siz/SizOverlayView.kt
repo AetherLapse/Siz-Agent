@@ -43,7 +43,7 @@ class SizOverlayView(
         addView(responseContent, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
     private val responsePanel = FlatGlassPanel(
-        context, responseScroll, radiusDp = 28f, maxHeightDp = 320f, maxScreenFraction = .42f,
+        context, responseScroll, radiusDp = 28f, maxHeightDp = 380f, maxScreenFraction = .48f,
     )
     private val pillContent = LinearLayout(context)
     private val pillPanel = FlatGlassPanel(context, pillContent, radiusDp = 30f)
@@ -93,7 +93,9 @@ class SizOverlayView(
         addView(responsePanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(10f).toInt()
         })
-        addView(pillPanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(pillPanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+        })
 
         val header = LinearLayout(context).apply {
             orientation = HORIZONTAL
@@ -103,7 +105,6 @@ class SizOverlayView(
         status.apply {
             text = "Listening"
             setTextColor(Color.WHITE)
-            setShadowLayer(dp(4f), 0f, dp(1f), 0xCC000000.toInt())
             textSize = 15f
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             setPaddingRelative(contentPadding / 2, 0, contentPadding / 2, 0)
@@ -130,6 +131,12 @@ class SizOverlayView(
         input.setOnEditorActionListener { _, _, _ -> submit(); true }
         header.setOnClickListener { setExpanded(!expanded) }
         contentDescription = "Siz voice status. Tap for text mode."
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val available = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+        pillPanel.layoutParams.width = available.coerceIn(0, dp(326f).toInt())
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -350,6 +357,32 @@ class SizOverlayView(
         revealResponse()
     }
 
+    internal fun showDeviceResult(result: DeviceResult) {
+        showResponse(result.summary, result.title)
+        disclaimer.visibility = GONE
+        responseBody.text = result.value
+        responseBody.textSize = if (result.value.length <= 10) 30f else 19f
+        val detail = LinearLayout(context).apply {
+            orientation = VERTICAL
+            setPadding(dp(4f).toInt(), dp(6f).toInt(), dp(4f).toInt(), dp(8f).toInt())
+        }
+        val accent = if (result.percent != null && result.percent <= 20) amber else mint
+        result.percent?.let { percent ->
+            detail.addView(android.widget.ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100
+                progress = percent
+                progressTintList = android.content.res.ColorStateList.valueOf(accent)
+                progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x30FFFFFF)
+            }, LayoutParams(LayoutParams.MATCH_PARENT, dp(10f).toInt()).apply { bottomMargin = dp(8f).toInt() })
+        }
+        detail.addView(TextView(context).apply {
+            text = result.status
+            textSize = 14f
+            setTextColor(accent)
+        })
+        accessory.addView(detail, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+    }
+
     fun showPlayer(controller: android.media.session.MediaController?, fallback: String, provider: String?) {
         clearAccessory()
         responseBody.visibility = GONE
@@ -388,7 +421,6 @@ class SizOverlayView(
         clearAccessory()
         cancelConfirmation()
         displayedText = AnswerText.plain(message)
-        responseBody.setShadowLayer(dp(5f), 0f, dp(1f), 0xCC000000.toInt())
         responseBody.textSize = 16f
         responseBody.setTextColor(textPrimary)
         responseBody.text = body
