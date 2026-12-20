@@ -103,7 +103,6 @@ Local commands are the fast path. Anything beyond them goes to the planner, whic
 
 - "cancel all alarms" → opens Clock, goes to the Alarms tab, deletes every alarm
 - "open YouTube, search for crazy after effects animations, copy the video link and send it to my last WhatsApp chat"
-- "find the cheapest flight to Delhi next Friday and screenshot the options"
 
 If she can see it on screen, she can usually operate it. That is the part a fixed command list cannot describe.
 
