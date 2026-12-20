@@ -4,7 +4,7 @@
 
 **Try Siz.**
 
-An on-device AI agent for Android. Voice is the interface, execution is the product: she
+A local-first AI agent for Android. Voice is the interface, execution is the product: she
 answers in under a second, lives in a floating pill, reads the screen, drives other apps,
 and verifies what actually happened. Say **"Sis"** — or hold the assistant button — and talk.
 
