@@ -97,6 +97,16 @@ Say **"Sis"** or hold the assistant button, then talk. A few things she understa
 - "weather today" · "who is ..." (keyless web search, grounded answer)
 - Longer multi-step requests go to the planner model you configure with your own API key.
 
+**Planner (screen-driving) examples**
+
+Local commands are the fast path. Anything beyond them goes to the planner, which drives apps through the accessibility layer, step by step, verifying as it goes:
+
+- "cancel all alarms" → opens Clock, goes to the Alarms tab, deletes every alarm
+- "open YouTube, search for crazy after effects animations, copy the video link and send it to my last WhatsApp chat"
+- "find the cheapest flight to Delhi next Friday and screenshot the options"
+
+If she can see it on screen, she can usually operate it. That is the part a fixed command list cannot describe.
+
 ## Install
 
 > **Upgrading from the GitHub v0.9.54-beta APK to v0.9.55-beta** requires a clean install
