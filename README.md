@@ -55,6 +55,48 @@ Siz does the opposite.
 | **Memory** | per-session chat threads with context; persistent memory is on the roadmap |
 | **Interface** | floating pill, glass answer cards, lockscreen mirror, assistant-role integration, **Liquid Glass UI** in the app |
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/alarm.jpg" width="180" alt="Setting an alarm by voice">
+  <img src="docs/screenshots/music.jpg" width="180" alt="Now playing card">
+  <img src="docs/screenshots/navigation.jpg" width="180" alt="Starting navigation">
+  <img src="docs/screenshots/youtube-search.jpg" width="180" alt="Searching YouTube by voice">
+  <img src="docs/screenshots/open-app.jpg" width="180" alt="Opening an app">
+</p>
+
+## Example commands
+
+Say **"Sis"** or hold the assistant button, then talk. A few things she understands today:
+
+**Device**
+- "torch on" · "set brightness to 40%" · "volume to 60%" · "silent mode"
+- "lock screen" · "take a screenshot" · "check battery" · "open wifi settings"
+
+**Screen**
+- "summarize this screen" · "translate this page into Hindi"
+- "scroll down" · "tap Search" · "read my notifications"
+
+**Media**
+- "play Raabta" · "play Raabta on Spotify" · "next song" · "what's playing?"
+
+**Calls and messages**
+- "call Priya office via sim 2"
+- "whatsapp 98765 43210 saying sent the file"
+- "message telegram @username saying hi"
+- "reply to Mom saying I'll be home soon"
+
+**Time, maps, apps**
+- "set alarm for 7:30 am called Gym" · "set timer for 10 minutes called Tea"
+- "navigate to nearest sweets shop"
+- "open Discord" · "search YouTube for kaju katli recipes"
+- "search play store for AnyDesk" · "take a photo"
+
+**Questions**
+- "what's 18% of 2500" (on-device)
+- "weather today" · "who is ..." (keyless web search, grounded answer)
+- Longer multi-step requests go to the planner model you configure with your own API key.
+
 ## Install
 
 > **Upgrading from the GitHub v0.9.54-beta APK to v0.9.55-beta** requires a clean install
