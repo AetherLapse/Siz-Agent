@@ -2,8 +2,9 @@
 
 ## Thinking Orbs / Libraries.dev
 
-Siz includes a native Android Canvas port of the geometry, projection, timing,
-depth and state equations from **thinking-orbs**.
+Siz includes a native Android Canvas port (`VoiceOrbView.kt`) of the geometry,
+projection, timing, depth and state equations from **thinking-orbs**, designed
+by Jakub Antalik.
 
 - Source: https://github.com/Jakubantalik/thinking-orbs
 - Product page: https://libraries.dev/orbs.html
