@@ -41,7 +41,7 @@ internal class SizWorkspace(context: Context) {
         const val MAX_CHARS = 200_000
         private val ALLOWED_EXT = setOf("md", "txt", "html", "csv", "json", "ics")
 
-        internal fun slug(title: String): String = title.lowercase()
+        internal fun slug(title: String): String = title.lowercase().replace("&", " and ")
             .replace(Regex("""[^a-z0-9]+"""), "-")
             .trim('-')
             .take(48)

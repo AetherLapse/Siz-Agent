@@ -747,7 +747,12 @@ object DirectActionRegistry {
         if (entry.confirmation == Confirmation.STOP_BEFORE_COMMIT) {
             append(" [stops for user confirmation before committing]")
         }
-        append(" [verify: ${entry.verify.take(120)}]")
+        // Verify detail only where it changes planner behaviour (commit
+        // stops and variable-producing chain steps); generic screen steps
+        // would make the filtered catalogue longer than the full one.
+        if (entry.confirmation == Confirmation.STOP_BEFORE_COMMIT || entry.produces.isNotEmpty()) {
+            append(" [verify: ${entry.verify.take(80)}]")
+        }
     }
 
     fun plannerCatalog(): String = buildString {

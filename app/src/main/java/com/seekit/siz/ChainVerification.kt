@@ -176,11 +176,11 @@ internal object ChainRouting {
         "copy link", "copy the link", "copy its link", "copy url",
         "send it", "send to", "send the link", "share it", "share the link",
         "paste", "whatsapp", "telegram", "forward",
-        "and then", "then send", "then copy", "then share", "after that",
+        "then send", "then copy", "then share",
         "open the first", "first result and", "download it",
     )
 
-    private val andVerb = Regex("""\b(?:and|,)\s+(?:copy|send|share|paste|forward|open|download)\b""")
+    private val andVerb = Regex("""\b(?:and|,)\s+(?:copy|send|share|paste|forward|open|download|play)\b|\bthen\s+(?:copy|send|share|paste|forward|download|play)\b""")
     private val searchStarts = arrayOf("search", "find", "google", "look up", "youtube")
 
     fun hasAdditionalContext(text: String): Boolean {
