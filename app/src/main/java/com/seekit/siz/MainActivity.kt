@@ -74,6 +74,10 @@ class MainActivity : AppCompatActivity() {
         runtimeAccess("Contacts and calls", "Call a saved contact after confirmation and check available SIMs.",
             Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.READ_PHONE_STATE)
         runtimeAccess("Camera for flashlight", "Use the torch for flashlight commands.", Manifest.permission.CAMERA)
+        runtimeAccess("Coarse location for weather", "Optional. Approximate area only, used when you ask for weather. Or save a city instead.",
+            Manifest.permission.ACCESS_COARSE_LOCATION)
+        runtimeAccess("Calendar (read-only)", "Optional. Answer \u201cwhat's on my calendar\u201d. Siz never writes events without the composer.",
+            Manifest.permission.READ_CALENDAR)
         val notifications = shell.addPermissionControl("Notification access",
             "Read notification previews on request and confirm replies.") {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
