@@ -77,8 +77,12 @@ class VoiceOrbView @JvmOverloads constructor(context: Context, attrs: AttributeS
         }
     }
 
+    private val darkTheme = SizTheme.isDark(context)
+
     private fun ink(white: Double, alpha: Double): Int {
-        val gray = ((1.0 - white.coerceIn(0.0, 1.0)) * 255).roundToInt()
+        // Dark glass: light dots. Light glass: invert so the orb stays visible.
+        val level = if (darkTheme) 1.0 - white.coerceIn(0.0, 1.0) else white.coerceIn(0.0, 1.0)
+        val gray = (level * 255).roundToInt()
         return Color.argb((alpha.coerceIn(0.0, 1.0) * 255).roundToInt(), gray, gray, gray)
     }
 

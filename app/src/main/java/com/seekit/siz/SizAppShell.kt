@@ -26,6 +26,7 @@ class SizAppShell(
     private val wakeChanged: () -> Unit,
 ) {
     private val density = context.resources.displayMetrics.density
+    private val palette = SizTheme.palette(context)
     private fun px(value: Int) = (value * density).toInt()
     val root = FrameLayout(context)
     val contentArea = FrameLayout(context)
@@ -36,7 +37,7 @@ class SizAppShell(
     private val dock = LinearLayout(context).apply { setPadding(px(6), px(6), px(6), px(6)) }
     private val indicator = View(context).apply {
         background = GradientDrawable().apply {
-            setColor(0x30FFFFFF)
+            setColor(palette.ghost)
             cornerRadius = px(25).toFloat()
         }
     }
@@ -88,14 +89,14 @@ class SizAppShell(
     private fun title(value: String) = TextView(context).apply {
         text = value
         textSize = 24f
-        setTextColor(Color.WHITE)
+        setTextColor(palette.textPrimary)
         setTypeface(typeface, Typeface.BOLD)
         setPadding(0, px(6), 0, px(14))
     }
     private fun caption(value: String) = TextView(context).apply {
         text = value
         textSize = 14f
-        setTextColor(0xFFDBD9E9.toInt())
+        setTextColor(palette.textSecondary)
     }
 
     private fun LinearLayout.card(vararg items: View) {
@@ -198,8 +199,8 @@ class SizAppShell(
         hint = label
         setText(value)
         setSingleLine()
-        setTextColor(Color.WHITE)
-        setHintTextColor(0xFFBABACB.toInt())
+        setTextColor(palette.textPrimary)
+        setHintTextColor(palette.textSecondary)
         textSize = 16f
         inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         background = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.bg_input)
@@ -266,7 +267,7 @@ class SizAppShell(
         Branch.entries.forEach { item ->
             val labels = column().apply {
                 addView(caption(item.label).apply {
-                    setTextColor(Color.WHITE)
+                    setTextColor(palette.textPrimary)
                     textSize = 17f
                     setTypeface(typeface, Typeface.BOLD)
                 })
@@ -291,6 +292,11 @@ class SizAppShell(
             setPadding(0, px(14), 0, px(12))
         })
         sections.getValue(Branch.APP).card(
+            choicePreference("Theme", "System, Light or Dark red/black/white glass. Applies to the app now and the overlay next time it appears.",
+                SizTheme.labels, { SizTheme.mode(context) }) {
+                prefs.edit().putInt(SizTheme.PREF, it).apply()
+                context.recreate()
+            },
             preference("Glass UI", "Use translucent panels and refracted edges.",
                 GlassPrefs.enabled(context)) {
                 GlassPrefs.setEnabled(context, it)
@@ -490,7 +496,7 @@ class SizAppShell(
 
     private fun section(name: String) = TextView(context).apply {
         text = name
-        setTextColor(Color.WHITE)
+        setTextColor(palette.textPrimary)
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         textSize = 13f
         letterSpacing = .12f
@@ -504,7 +510,7 @@ class SizAppShell(
             setPadding(px(16), 0, px(16), 0)
             addView(TextView(context).apply {
                 text = "Default player"
-                setTextColor(Color.WHITE)
+                setTextColor(palette.textPrimary)
                 textSize = 16f
             })
             addView(defaultPlayerSubtitle)
@@ -539,7 +545,7 @@ class SizAppShell(
             gravity = Gravity.CENTER_VERTICAL
             addView(TextView(context).apply {
                 text = title
-                setTextColor(Color.WHITE)
+                setTextColor(palette.textPrimary)
                 textSize = 16f
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(SizSwitch(context).apply {
@@ -551,7 +557,7 @@ class SizAppShell(
         addView(TextView(context).apply {
             text = explanation
             textSize = 13f
-            setTextColor(0xFFB9B6C4.toInt())
+            setTextColor(palette.textSecondary)
         })
     }
 
@@ -563,7 +569,7 @@ class SizAppShell(
         onSelect: (Int) -> Unit,
     ) = column().apply {
         val value = caption(choices[selected().coerceIn(choices.indices)]).apply {
-            setTextColor(Color.WHITE)
+            setTextColor(palette.textPrimary)
             setTypeface(typeface, Typeface.BOLD)
         }
         addView(LinearLayout(context).apply {
@@ -571,7 +577,7 @@ class SizAppShell(
             minimumHeight = px(48)
             addView(TextView(context).apply {
                 text = title
-                setTextColor(Color.WHITE)
+                setTextColor(palette.textPrimary)
                 textSize = 16f
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(value)
@@ -579,7 +585,7 @@ class SizAppShell(
         addView(TextView(context).apply {
             text = explanation
             textSize = 13f
-            setTextColor(0xFFB9B6C4.toInt())
+            setTextColor(palette.textSecondary)
         })
         isFocusable = true
         contentDescription = title
@@ -599,7 +605,7 @@ class SizAppShell(
     private fun voicePreference() = column().apply {
         val value = caption(prefs.getString(SizSettings.TTS_VOICE, "").orEmpty()
             .ifBlank { "System default" }).apply {
-            setTextColor(Color.WHITE)
+            setTextColor(palette.textPrimary)
             setTypeface(typeface, Typeface.BOLD)
         }
         addView(LinearLayout(context).apply {
@@ -607,7 +613,7 @@ class SizAppShell(
             minimumHeight = px(48)
             addView(TextView(context).apply {
                 text = "Speaking voice"
-                setTextColor(Color.WHITE)
+                setTextColor(palette.textPrimary)
                 textSize = 16f
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(value)
@@ -615,7 +621,7 @@ class SizAppShell(
         addView(TextView(context).apply {
             text = "Pick any voice your phone's speech engine offers. Tap one to hear it."
             textSize = 13f
-            setTextColor(0xFFB9B6C4.toInt())
+            setTextColor(palette.textSecondary)
         })
         isFocusable = true
         contentDescription = "Speaking voice"
@@ -658,7 +664,7 @@ class SizAppShell(
     ) = column().apply {
         addView(TextView(context).apply {
             text = title
-            setTextColor(if (danger) 0xFFFF8A80.toInt() else Color.WHITE)
+            setTextColor(if (danger) palette.danger else palette.textPrimary)
             textSize = 16f
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = px(48)
@@ -666,7 +672,7 @@ class SizAppShell(
         addView(TextView(context).apply {
             text = explanation
             textSize = 13f
-            setTextColor(0xFFB9B6C4.toInt())
+            setTextColor(palette.textSecondary)
         })
         isFocusable = true
         contentDescription = title
@@ -732,7 +738,7 @@ class SizAppShell(
                 setPadding(px(18), px(12), px(16), px(12))
                 minimumHeight = px(60)
                 addView(caption(group).apply {
-                    setTextColor(Color.WHITE)
+                    setTextColor(palette.textPrimary)
                     textSize = 17f
                     typeface = Typeface.DEFAULT_BOLD
                 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -780,14 +786,14 @@ class SizAppShell(
                 if (!batches.hasNext()) return
                 val recipes = column()
                 batches.next().forEachIndexed { index, skill ->
-                    if (index > 0) recipes.addView(View(context).apply { setBackgroundColor(0x22FFFFFF) },
+                    if (index > 0) recipes.addView(View(context).apply { setBackgroundColor(palette.divider) },
                         LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
                             marginStart = px(16)
                             marginEnd = px(16)
                         })
                     val labels = column().apply {
                         addView(caption(skill.example).apply {
-                            setTextColor(Color.WHITE)
+                            setTextColor(palette.textPrimary)
                             textSize = 16f
                         })
                         addView(caption(skill.requirement).apply {

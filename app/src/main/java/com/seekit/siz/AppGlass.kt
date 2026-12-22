@@ -11,8 +11,8 @@ internal class AppGlass(context: Context, content: View, radius: Int = 22, priva
     private val density = resources.displayMetrics.density
     private val solid = android.graphics.drawable.GradientDrawable().apply {
         cornerRadius = radius * density
-        setColor(0xFF202024.toInt())
-        setStroke(density.toInt(), 0x22FFFFFF)
+        setColor(SizTheme.palette(context).panelSolid)
+        setStroke(density.toInt(), SizTheme.palette(context).divider)
     }
     // The library consumes ACTION_DOWN even with press effects disabled. Keep the
     // decorative layer out of dispatch so unhandled taps reach the card itself.

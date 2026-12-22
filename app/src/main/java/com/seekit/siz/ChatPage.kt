@@ -48,6 +48,15 @@ internal class ChatPage(
     private val onThreadChanged: (Boolean) -> Unit,
 ) : FrameLayout(activity), DefaultLifecycleObserver {
     private val appContext = context.applicationContext
+    private val palette = SizTheme.palette(context)
+    private val TITLE = palette.textPrimary
+    private val MUTED = palette.textSecondary
+    private val SUBTLE = palette.textSecondary
+    private val TIMESTAMP = palette.textSecondary
+    private val SEPARATOR = palette.textSecondary
+    private val INK = palette.onAccent
+    private val ACCENT = palette.accentDeep
+    private val ACTION = palette.accent
     private val appearance = context.getSharedPreferences("siz", 0)
     private val store = ChatStore(appContext)
     private val planner = PlannerClient(appContext)
@@ -316,7 +325,7 @@ internal class ChatPage(
             val card = column().apply { setPadding(dp(16), dp(13), dp(16), dp(13)) }
             val glass = AppGlass(context, card).apply {
                 isFocusable = true
-                foreground = RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), null, rounded(android.graphics.Color.WHITE, 22))
+                foreground = RippleDrawable(ColorStateList.valueOf(palette.ghost), null, rounded(palette.textPrimary, 22))
                 setOnClickListener { openThread(thread.id) }
             }
             val heading = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -503,14 +512,14 @@ internal class ChatPage(
         }
         val stack = column().apply { gravity = if (fromUser) Gravity.END else Gravity.START }
         val bubbleColor = when {
-            fromUser -> 0x406BE5CF
+            fromUser -> palette.bubble
             error -> 0x44B53650
-            else -> 0x1FFFFFFF
+            else -> palette.ghost
         }
         val size = if (appearance.getBoolean(SizSettings.CHAT_LARGE, false)) 18f else 15f
-        stack.addView(label(message.text, size, if (error) 0xFFFFD6D6.toInt() else TITLE).apply {
+        stack.addView(label(message.text, size, if (error) palette.danger else TITLE).apply {
             setLineSpacing(dp(3).toFloat(), 1f)
-            background = rounded(bubbleColor, 20).apply { setStroke(dp(1), 0x33FFFFFF) }
+            background = rounded(bubbleColor, 20).apply { setStroke(dp(1), if (fromUser) palette.bubbleStroke else palette.divider) }
             val vertical = dp(if (error) 8 else 11)
             setPadding(dp(14), vertical, dp(14), vertical)
         })
@@ -561,14 +570,6 @@ internal class ChatPage(
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     private companion object {
-        const val TITLE = 0xFFF3F0FF.toInt()
-        const val MUTED = 0xFFD0CDDF.toInt()
-        const val SUBTLE = 0xFFD0CDDF.toInt()
-        const val TIMESTAMP = 0xFFD0CDDF.toInt()
-        const val SEPARATOR = 0xFFD0CDDF.toInt()
-        const val INK = 0xFF0B0B0F.toInt()
-        const val ACCENT = 0xFFF2F1FF.toInt()
-        const val ACTION = 0xFFB9EDE6.toInt()
 
         val pendingReplies = mutableSetOf<String>()
         val io = Executors.newSingleThreadExecutor()

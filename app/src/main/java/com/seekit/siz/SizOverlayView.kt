@@ -3,6 +3,7 @@ package com.seekit.siz
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.animation.ValueAnimator
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -73,10 +74,12 @@ class SizOverlayView(
     private var backDispatcher: OnBackInvokedDispatcher? = null
     private var backCallback: OnBackInvokedCallback? = null
 
-    private val textPrimary = Color.rgb(0xE8, 0xE6, 0xE3)
-    private val textSecondary = Color.rgb(0x9A, 0xA0, 0xA6)
-    private val mint = Color.rgb(0x8D, 0xDF, 0xD3)
-    private val amber = Color.rgb(0xFF, 0xD1, 0x66)
+    // One red/black/white glass palette, shared with settings and chat.
+    private val palette = SizTheme.palette(context)
+    private val textPrimary = palette.textPrimary
+    private val textSecondary = palette.textSecondary
+    private val accent = palette.accent
+    private val danger = palette.danger
 
     init {
         orientation = VERTICAL
@@ -108,8 +111,9 @@ class SizOverlayView(
         header.addView(orb, LayoutParams(dp(48f).toInt(), dp(48f).toInt()))
         status.apply {
             text = "Listening"
-            setTextColor(Color.WHITE)
+            setTextColor(textPrimary)
             textSize = 15f
+            setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             setPaddingRelative(contentPadding / 2, 0, contentPadding / 2, 0)
         }
@@ -195,15 +199,15 @@ class SizOverlayView(
         }
         commandBubble.apply {
             setTextColor(textPrimary)
-            textSize = 13f
+            textSize = 13.5f
             gravity = Gravity.END
             maxLines = 3
             setPadding(dp(12f).toInt(), dp(7f).toInt(), dp(12f).toInt(), dp(7f).toInt())
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(16f)
-                setColor(Color.rgb(0x3A, 0x1E, 0x22))
-                setStroke(dp(1f).toInt(), Color.rgb(0x8A, 0x2B, 0x33))
+                setColor(palette.bubble)
+                setStroke(dp(1f).toInt(), palette.bubbleStroke)
             }
             isClickable = true
             isFocusable = true
@@ -218,7 +222,7 @@ class SizOverlayView(
         responseContent.addView(commandRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         answerLabel.apply {
-            setTextColor(textSecondary)
+            setTextColor(accent)
             textSize = 11f
             letterSpacing = .1f
             setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
@@ -229,8 +233,8 @@ class SizOverlayView(
 
         responseBody.apply {
             setTextColor(textPrimary)
-            textSize = 16f
-            setLineSpacing(dp(3.5f), 1f)
+            textSize = 16.5f
+            setLineSpacing(dp(4f), 1f)
             setPadding(dp(4f).toInt(), dp(8f).toInt(), dp(8f).toInt(), 0)
             setTextIsSelectable(true)
         }
@@ -240,7 +244,7 @@ class SizOverlayView(
         disclaimer.apply {
             text = DEFAULT_DISCLAIMER
             setTextColor(textSecondary)
-            textSize = 11f
+            textSize = 11.5f
             setLineSpacing(dp(2f), 1f)
             setPadding(dp(4f).toInt(), dp(12f).toInt(), dp(8f).toInt(), 0)
         }
@@ -263,8 +267,9 @@ class SizOverlayView(
         responseContent.addView(iconRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         confirmationLabel.apply {
-            setTextColor(amber)
+            setTextColor(accent)
             textSize = 13f
+            setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
             setPadding(dp(4f).toInt(), dp(2f).toInt(), dp(8f).toInt(), 0)
             visibility = View.GONE
         }
@@ -281,7 +286,7 @@ class SizOverlayView(
             showResponse("Cancelled. Nothing was sent or changed.")
             onConfirmationCancelled?.invoke()
         }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10f).toInt() })
-        confirmationRow.addView(ghostButton("Confirm", mint) {
+        confirmationRow.addView(primaryButton("Confirm") {
             val action = confirmation
             val fresh = android.os.SystemClock.elapsedRealtime() <= confirmationDeadline
             cancelConfirmation()
@@ -300,7 +305,8 @@ class SizOverlayView(
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(26f)
-                setColor(Color.rgb(0x26, 0x26, 0x2B))
+                setColor(palette.input)
+                setStroke(dp(1f).toInt(), palette.divider)
             }
             setPadding(dp(6f).toInt(), dp(3f).toInt(), dp(6f).toInt(), dp(3f).toInt())
         }
@@ -308,8 +314,8 @@ class SizOverlayView(
             LayoutParams(dp(40f).toInt(), dp(48f).toInt()))
         input.apply {
             hint = "Ask Siz"
-            setHintTextColor(Color.rgb(0x8C, 0x8F, 0x9A))
-            setTextColor(Color.WHITE)
+            setHintTextColor(textSecondary)
+            setTextColor(textPrimary)
             setSingleLine(true)
             setBackgroundColor(Color.TRANSPARENT)
             textSize = 16f
@@ -322,8 +328,9 @@ class SizOverlayView(
             setImageResource(R.drawable.ic_siz_mic)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(textPrimary)
+                setColor(palette.accentDeep)
             }
+            setColorFilter(palette.onAccent)
             scaleType = ImageView.ScaleType.CENTER
             setPadding(dp(9f).toInt(), dp(9f).toInt(), dp(9f).toInt(), dp(9f).toInt())
             contentDescription = "Send this command"
@@ -352,14 +359,31 @@ class SizOverlayView(
         confirmation = action
         confirmationDeadline = android.os.SystemClock.elapsedRealtime() + 30_000
         confirmationLabel.text = "Waiting for your confirmation · 30s"
-        confirmationLabel.setTextColor(amber)
+        confirmationLabel.setTextColor(accent)
         confirmationLabel.visibility = View.VISIBLE
         confirmationRow.visibility = View.VISIBLE
+        popIn(confirmationLabel)
+        popIn(confirmationRow)
     }
 
     fun update(state: VoiceOrbView.State, label: String) {
         orb.setState(state)
-        status.text = label
+        if (status.text != label) {
+            status.text = label
+            // Orb breathes out a touch while working/solving, settles listening.
+            val target = when (state) {
+                VoiceOrbView.State.WORKING, VoiceOrbView.State.SOLVING,
+                VoiceOrbView.State.SEARCHING, VoiceOrbView.State.COMPOSING -> 1.07f
+                else -> 1f
+            }
+            if (ValueAnimator.areAnimatorsEnabled()) {
+                orb.animate().scaleX(target).scaleY(target).setDuration(320)
+                    .setInterpolator(android.view.animation.Interpolator { SizTheme.springFraction(it) })
+                    .start()
+                status.alpha = 0f
+                status.animate().alpha(1f).setDuration(220).start()
+            }
+        }
     }
 
     fun setAudioLevel(level: Float) = orb.setAudioLevel(level)
@@ -428,7 +452,7 @@ class SizOverlayView(
             orientation = VERTICAL
             setPadding(dp(4f).toInt(), dp(6f).toInt(), dp(4f).toInt(), dp(8f).toInt())
         }
-        val accent = if (result.percent != null && result.percent <= 20) amber else mint
+        val accent = if (result.percent != null && result.percent <= 20) danger else this.accent
         result.percent?.let { percent ->
             detail.addView(android.widget.ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
                 max = 100
@@ -472,7 +496,7 @@ class SizOverlayView(
         answerLabel.visibility = View.GONE
         displayedText = plain
         responseBody.textSize = 14f
-        responseBody.setTextColor(Color.rgb(0xD8, 0xD6, 0xD3))
+        responseBody.setTextColor(textPrimary)
         responseBody.text = styledAnswer(displayedText)
         iconRow.visibility = View.GONE
         disclaimer.visibility = View.VISIBLE
@@ -552,7 +576,7 @@ class SizOverlayView(
             rowView.addView(texts, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
             val actionLabel = row.actionLabel
             if (actionLabel != null && row.action != SizRowAction.None) {
-                rowView.addView(ghostButton(actionLabel, mint) { onAction(row) },
+                rowView.addView(ghostButton(actionLabel, accent) { onAction(row) },
                     LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
                         marginStart = dp(8f).toInt()
                     })
@@ -569,24 +593,75 @@ class SizOverlayView(
 
     fun hideResponse() {
         cancelConfirmation()
-        responsePanel.animate().alpha(0f).translationY(dp(14f)).setDuration(180).withEndAction {
+        if (!ValueAnimator.areAnimatorsEnabled()) {
             clearAccessory()
             responsePanel.visibility = View.GONE
-            responsePanel.alpha = 1f
-            responsePanel.translationY = 0f
             displayedText = ""
-        }.start()
+            return
+        }
+        responsePanel.animate().alpha(0f).translationY(dp(14f)).scaleX(.98f).scaleY(.98f)
+            .setDuration(170).withEndAction {
+                clearAccessory()
+                responsePanel.visibility = View.GONE
+                responsePanel.alpha = 1f
+                responsePanel.translationY = 0f
+                responsePanel.scaleX = 1f
+                responsePanel.scaleY = 1f
+                displayedText = ""
+            }.start()
     }
 
+    /**
+     * Spring entrance: the sheet rises with a soft overshoot while its rows
+     * stagger in (command bubble, label, body, accessory, actions).
+     * Reduced motion (animators disabled system-wide) shows it instantly.
+     */
     private fun revealResponse() {
         responsePanel.animate().cancel()
-        responsePanel.alpha = 1f
-        responsePanel.translationY = 0f
-        if (responsePanel.visibility == View.VISIBLE) return
-        responsePanel.alpha = 0f
-        responsePanel.translationY = dp(18f)
+        if (responsePanel.visibility == View.VISIBLE) {
+            responsePanel.alpha = 1f
+            responsePanel.translationY = 0f
+            responsePanel.scaleX = 1f
+            responsePanel.scaleY = 1f
+            return
+        }
         responsePanel.visibility = View.VISIBLE
-        responsePanel.animate().alpha(1f).translationY(0f).setDuration(260).start()
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            responsePanel.alpha = 1f
+            responsePanel.translationY = 0f
+            return
+        }
+        responsePanel.alpha = 0f
+        responsePanel.translationY = dp(22f)
+        responsePanel.scaleX = .96f
+        responsePanel.scaleY = .96f
+        responsePanel.pivotY = 0f
+        val spring = android.view.animation.Interpolator { SizTheme.springFraction(it) }
+        responsePanel.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
+            .setDuration(340).setInterpolator(spring).start()
+        listOf(commandRow, answerLabel, responseBody, accessory, iconRow, confirmationRow)
+            .filter { it.visibility == View.VISIBLE }
+            .forEachIndexed { index, child ->
+                child.animate().cancel()
+                child.alpha = 0f
+                child.translationY = dp(10f)
+                child.animate().alpha(1f).translationY(0f)
+                    .setStartDelay(40L + index * 45L).setDuration(300)
+                    .setInterpolator(spring).start()
+            }
+    }
+
+    /** Small spring pop used when confirmation appears inside the output box. */
+    private fun popIn(view: View) {
+        if (!ValueAnimator.areAnimatorsEnabled()) return
+        view.alpha = 0f
+        view.translationY = dp(8f)
+        view.scaleX = .97f
+        view.scaleY = .97f
+        view.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
+            .setDuration(300)
+            .setInterpolator(android.view.animation.Interpolator { SizTheme.springFraction(it) })
+            .start()
     }
 
     // ---------------------------------------------------------------- helpers
@@ -615,16 +690,49 @@ class SizOverlayView(
         setPadding(dp(11f).toInt(), dp(11f).toInt(), dp(11f).toInt(), dp(11f).toInt())
         contentDescription = description
         setOnClickListener { click() }
+        setOnTouchListener { view, event ->
+            if (ValueAnimator.areAnimatorsEnabled()) {
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN ->
+                        view.animate().scaleX(.88f).scaleY(.88f).setDuration(90).start()
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL ->
+                        view.animate().scaleX(1f).scaleY(1f).setDuration(180)
+                            .setInterpolator(android.view.animation.Interpolator { SizTheme.springFraction(it) })
+                            .start()
+                }
+            }
+            false
+        }
     }
 
     private fun dismissButton() = TextView(context).apply {
         text = "✕"
-        setTextColor(Color.rgb(0xD8, 0xD6, 0xD3))
+        setTextColor(textSecondary)
         textSize = 17f
         minimumHeight = dp(48f).toInt()
         gravity = Gravity.CENTER
         contentDescription = "Dismiss Siz overlay; wake word stays ready"
         setOnClickListener { onDismiss() }
+    }
+
+    /** Filled red confirmation action inside the output box. */
+    private fun primaryButton(label: String, click: () -> Unit) = TextView(context).apply {
+        text = label
+        setTextColor(palette.onAccent)
+        textSize = 13.5f
+        minimumHeight = dp(44f).toInt()
+        letterSpacing = .04f
+        gravity = Gravity.CENTER
+        setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
+        setPadding(dp(20f).toInt(), 0, dp(20f).toInt(), 0)
+        isClickable = true
+        isFocusable = true
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(22f)
+            setColor(palette.accentDeep)
+        }
+        setOnClickListener { click() }
     }
 
     private fun ghostButton(label: String, color: Int, click: () -> Unit) = TextView(context).apply {
@@ -641,7 +749,7 @@ class SizOverlayView(
         background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(22f)
-            setColor(0x14FFFFFF)
+            setColor(palette.ghost)
         }
         setOnClickListener { click() }
     }
@@ -660,6 +768,7 @@ class SizOverlayView(
         if (value) onTyping?.invoke()
         expanded = value
         inputRow.visibility = if (value) View.VISIBLE else View.GONE
+        if (value) popIn(inputRow)
         onFocusChanged(value)
         if (value) {
             input.requestFocus()
