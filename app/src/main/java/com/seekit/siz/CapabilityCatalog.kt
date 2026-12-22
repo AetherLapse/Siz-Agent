@@ -18,25 +18,18 @@ object CapabilityCatalog {
      * One-line semantics for planner actions whose name is not self-explanatory (scroll_down needs none).
      * Keys must track [PlannerClient.ALLOWED_ACTIONS]; actions without an entry are listed by name alone.
      */
+    // Only non-obvious semantics: self-explanatory actions (tap, type_text, play_media, ...) are
+    // listed by name alone so the block stays inside MAX_CHARS with the hard limits intact.
     internal val semantics: Map<String, String> = mapOf(
-        "tap" to "tap visible label",
-        "type_text" to "type literal text",
         "done" to "goal verified done",
         "ask_user" to "ask missing detail",
         "answer" to "informational reply",
-        "play_media" to "play media query",
-        "search_app" to "search inside app",
         "sms" to "SMS composer",
         "whatsapp" to "WhatsApp composer",
         "telegram" to "Telegram composer",
         "email" to "email composer",
-        "settings" to "settings panel",
-        "web_search" to "browser search",
-        "play_store_search" to "Play Store search",
         "calendar_event" to "calendar composer",
         "share_text" to "share sheet",
-        "media_control" to "play/pause/next/prev/stop",
-        "volume" to "up/down/mute",
     )
 
     private val cached: String by lazy { build() }
@@ -63,22 +56,22 @@ object CapabilityCatalog {
         val categories = SkillCatalog.all.groupingBy { it.category }.eachCount().entries
             .sortedByDescending { it.value }
             .joinToString(", ") { "${it.key} ${it.value}" }
-        val text = buildString {
+        val hardLimits =
+            "Hard limits: foreground only, no background execution; messaging/calendar/sharing open a " +
+                "composer the user confirms (never claim sent/saved); calls/sensitive actions need " +
+                "confirmation; bring-your-own-key or local model."
+        val head = buildString {
             append("SIZ CAPABILITIES (generated from code; trust this over assumptions):\n")
             append("Local instant commands (no model/network/tokens): ")
             append(ActionAliases.entries.size).append(" alias actions, arithmetic, direct intents, and ")
             append(SkillCatalog.all.size).append(" skill recipes (").append(categories)
             append(") across ").append(AppIntentRegistry.profiles.size).append(" known apps.\n")
             append("Planner actions (one per turn): ").append(actions).append(".\n")
-            append("Answers: factual questions use web-search snippets; crypto prices use a live keyless feed; weather uses Open-Meteo (opt-in coarse location or saved city); calendar can be read today/tomorrow/week (opt-in, read-only) and events created via composer. Direct-action chains (e.g. YouTube copy link to WhatsApp) compose only from the registry and stop before send.\n")
-            append(
-                "Hard limits: foreground only, no background execution; messaging/calendar/sharing open a " +
-                    "composer the user confirms (never claim sent/saved); calls/sensitive actions need " +
-                    "confirmation; " +
-                    "bring-your-own-key or local model."
-            )
+            append("Answers: web-search snippets for facts; live keyless crypto prices; weather uses Open-Meteo (opt-in coarse location/saved city); calendar can be read today/tomorrow/week (opt-in read-only), events via composer. Direct chains compose only from the registry, stop before send.\n")
         }
-        // Cap is a safety net if the action/recipe lists grow; test asserts the untruncated block fits.
-        return if (text.length <= MAX_CHARS) text else text.take(MAX_CHARS - 1).trimEnd() + "\u2026"
+        val text = head + hardLimits
+        // Safety net if the lists grow: truncate the head, never the hard limits.
+        return if (text.length <= MAX_CHARS) text
+        else head.take(MAX_CHARS - hardLimits.length - 2).trimEnd() + "\u2026\n" + hardLimits
     }
 }
