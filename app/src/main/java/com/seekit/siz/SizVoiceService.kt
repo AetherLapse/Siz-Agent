@@ -4,6 +4,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ClipboardManager
 import android.content.Intent
 import android.media.AudioManager
 import android.media.session.MediaController
@@ -432,7 +433,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             showSessionResponse(it, role = role)
             diagnostics.record("Local command handled")
             finishCommandSession()
-        }, onFailure = { fail(it.message ?: "Action unavailable") })
+        }, onFailure = { fail(it.detail ?: "Action unavailable") })
     }
 
     private fun confirmExtension(prompt: String, action: () -> Unit) {
@@ -511,7 +512,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                                     // Screen text can contain private content. Keep it out of chat history.
                                     overlay?.showResponse(it, if (prompt == null) "ON-DEVICE OCR" else "LOCAL MODEL")
                                     finishCommandSession()
-                                }, onFailure = { fail(it.message ?: "Unable to read this screen.") })
+                                }, onFailure = { fail(it.detail ?: "Unable to read this screen.") })
                             }
                         }
                     }
@@ -524,7 +525,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         when (command) {
             is ExtensionCommand.Call -> {
                 val target = runCatching { localTools.resolveCall(command.recipient) }
-                    .getOrElse { fail(it.message ?: "Contact unavailable"); return }
+                    .getOrElse { fail(it.detail ?: "Contact unavailable"); return }
                 registerCallMonitor()
                 extensionResult(runCatching { localTools.call(target.copy(simSlot = command.simSlot)) })
             }
@@ -532,7 +533,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                 val listener = NotificationAccessService.instance
                     ?: run { fail("Enable notification access for Siz in Settings first."); return }
                 val prepared = runCatching { listener.prepareReply(command.sender, command.text) }
-                    .getOrElse { fail(it.message ?: "Notification reply unavailable"); return }
+                    .getOrElse { fail(it.detail ?: "Notification reply unavailable"); return }
                 confirmExtension("Reply to ${prepared.first.sender} in ${prepared.first.app}: “${command.text}”? ") {
                     extensionResult(runCatching { prepared.second() })
                 }
@@ -540,7 +541,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             is ExtensionCommand.Notifications -> {
                 val listener = NotificationAccessService.instance
                     ?: run { fail("Enable notification access for Siz in Settings first."); return }
-                val previews = runCatching { listener.previews() }.getOrElse { fail(it.message ?: "Notifications unavailable"); return }
+                val previews = runCatching { listener.previews() }.getOrElse { fail(it.detail ?: "Notifications unavailable"); return }
                 val detail = previews.joinToString("\n") { "${it.app} · ${it.sender}: ${it.text}" }.ifBlank { "No readable notifications." }
                 if (command.summarize && previews.isNotEmpty()) {
                     confirmExtension("Send ${previews.size} notification previews to the selected model to summarize? Sensitive-looking previews are excluded.") {
@@ -581,7 +582,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                                         val answer = ai.askVision(question, bytes)
                                         main.post { if (awake && epoch.accepts(token)) extensionResult(answer, Role.ANSWER) }
                                     }
-                                }, onFailure = { fail(it.message ?: "Screen capture failed") })
+                                }, onFailure = { fail(it.detail ?: "Screen capture failed") })
                             }
                         }
                     }, if (android.os.Build.VERSION.SDK_INT < 34) 280L else 0L)
@@ -606,7 +607,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             is ExtensionCommand.Brightness, is ExtensionCommand.Rotation, is ExtensionCommand.Torch -> {
                 runCatching { localTools.change(command) }.fold(
                     onSuccess = { finishDeviceResult(DeviceResult.device(command, it)) },
-                    onFailure = { fail(it.message ?: "Device setting unavailable.") },
+                    onFailure = { fail(it.detail ?: "Device setting unavailable.") },
                 )
             }
         }
@@ -662,6 +663,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         var internalReplans: Int = 0,
         var actionCount: Int = 0,
         var plannerTurns: Int = 0,
+        val artifacts: MutableMap<String, String> = mutableMapOf(),
     )
 
     private fun recordEvent(role: Role, text: String) {
@@ -985,6 +987,14 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                     }
                     RepeatActionDecision.EXECUTE -> Unit
                 }
+                if (decision.action in DIRECT_CHAIN_ACTIONS) {
+                    executeDirectChainStep(run, screen, decision); return
+                }
+                if ((decision.action == "tap" && decision.target.trim().lowercase(Locale.ROOT) in setOf("send", "send message")) ||
+                    (decision.action == "submit" && screen.contains("com.whatsapp"))) {
+                    run.history += "whatsapp_send FAILED [direct Send/submit blocked; use whatsapp_send stop-before-commit]"
+                    planNext(run); return
+                }
                 val directAction = decision.toDirectAction()
                 if (directAction != null) {
                     executeAgentDirect(run, screen, directAction, decision)
@@ -1011,6 +1021,165 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         overlay?.showProgress("Trying another route", append = true)
         planNext(run)
         return true
+    }
+
+
+    private fun chainReceipt(run: AgentRun, action: String, verified: Boolean, detail: String) {
+        run.history += "$action ${if (verified) "VERIFIED" else "FAILED"} [$detail]"
+        diagnostics.record("Direct chain $action verified=$verified $detail")
+        planNext(run)
+    }
+
+    private fun readClipboard(): String? = runCatching {
+        val cm = getSystemService(ClipboardManager::class.java) ?: return null
+        cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
+    }.getOrNull()?.takeIf(String::isNotBlank)
+
+    private fun executeDirectChainStep(run: AgentRun, screen: String, decision: PlannerDecision) {
+        run.actionCount++; run.internalReplans = 0
+        armSessionWatchdog()
+        val invocation = when (decision.action) {
+            "youtube_search" -> DirectActionRegistry.youtubeSearch(
+                decision.target, if (decision.app.contains("copy", true)) YoutubeSearchMode.COPY_LINK else YoutubeSearchMode.PLAY)
+            "verify_clipboard" -> DirectActionRegistry.verifyClipboard(decision.target.takeIf(String::isNotBlank))
+            "whatsapp_open_chat" -> DirectActionRegistry.whatsappOpenChat(decision.recipient.ifBlank { decision.target })
+            "whatsapp_send" -> DirectActionRegistry.whatsappSend(decision.message.ifBlank { decision.target })
+            else -> null
+        }
+        if (invocation == null) { chainReceipt(run, decision.action, false, "unknown registry action"); return }
+        val initial = run.artifacts.keys.toSet() +
+            if (run.artifacts.containsKey("whatsapp_contact")) setOf("whatsapp_contact") else emptySet()
+        // whatsapp_send ordering is enforced by artifacts check below; validate params/variables here.
+        val validation = DirectActionRegistry.validate(
+            ActionChain(listOf(invocation)), initial + "whatsapp_contact")
+        if (validation is ChainValidation.Invalid) {
+            chainReceipt(run, decision.action, false, validation.errors.joinToString("; ") { it.detail }); return
+        }
+        overlay?.showProgress(decision.status.ifBlank { "Working" }, append = true)
+        when (decision.action) {
+            "youtube_search" -> executeYoutubeSearch(run, screen, decision)
+            "verify_clipboard" -> {
+                val clip = readClipboard()
+                val expected = decision.target
+                if (clip != null && (expected.isBlank() || clip.contains(expected, true))) {
+                    run.artifacts["clipboard"] = clip
+                    chainReceipt(run, decision.action, true, "clipboard contains expected text; \$clipboard bound")
+                } else chainReceipt(run, decision.action, false,
+                    "clipboard read-back empty/mismatch (Android may restrict background clipboard reads); retry copy")
+            }
+            "whatsapp_open_chat" -> executeWhatsappOpenChat(run, screen, decision)
+            "whatsapp_send" -> executeWhatsappSend(run, screen, decision)
+        }
+    }
+
+    private fun executeYoutubeSearch(run: AgentRun, screen: String, decision: PlannerDecision) {
+        val copy = decision.app.contains("copy", true)
+        val result = intentRouter.execute(DirectAction.Search(decision.target, "YouTube"))
+        if (result is DirectActionResult.Unsupported) {
+            chainReceipt(run, "youtube_search", false, result.reason); return
+        }
+        waitForScreenReady(screen, APP_LAUNCH_TIMEOUT_MS) {
+            val svc = VoiceAccessibilityService.instance
+            if (svc == null) { chainReceipt(run, "youtube_search", false, "accessibility unavailable"); return@waitForScreenReady }
+            if (!copy) {
+                val outcome = svc.advanceMediaResult(decision.target)
+                chainReceipt(run, "youtube_search", outcome != MediaResultAction.NO_SAFE_MATCH,
+                    "mode=play outcome=$outcome")
+                return@waitForScreenReady
+            }
+            if (!svc.tapResultOverflow(decision.target)) {
+                chainReceipt(run, "youtube_search", false, "result overflow (three dots) not found for query"); return@waitForScreenReady
+            }
+            val menuScreen = currentScreenSnapshot()
+            waitForScreenReady(menuScreen, ACTION_CHANGE_TIMEOUT_MS) {
+                // Menu may expose Copy link directly, else Share -> Copy link.
+                if (svc.tapExactLabel("Copy link") == 1) { finishYoutubeCopy(run, decision); return@waitForScreenReady }
+                if (svc.tapExactLabel("Share") != 1) {
+                    chainReceipt(run, "youtube_search", false, "Share/Copy link not found in result menu"); return@waitForScreenReady
+                }
+                val shareScreen = currentScreenSnapshot()
+                waitForScreenReady(shareScreen, ACTION_CHANGE_TIMEOUT_MS) {
+                    if (svc.tapExactLabel("Copy link") == 1 || svc.tapExactLabel("Copy") == 1) finishYoutubeCopy(run, decision)
+                    else chainReceipt(run, "youtube_search", false, "Copy link not found in share sheet")
+                }
+            }
+        }
+    }
+
+    private fun finishYoutubeCopy(run: AgentRun, decision: PlannerDecision) {
+        main.postDelayed({
+            val clip = readClipboard()
+            val isYoutube = clip != null && (clip.contains("youtube.com/watch", true) || clip.contains("youtu.be/", true))
+            if (isYoutube) {
+                run.artifacts["clipboard"] = clip!!
+                chainReceipt(run, "youtube_search", true, "mode=copy_link clipboard read-back is a YouTube URL; \$clipboard bound")
+            } else chainReceipt(run, "youtube_search", false,
+                "copy tapped but clipboard read-back was not a YouTube URL (focus restriction possible); verify_clipboard/retry")
+        }, 700L)
+    }
+
+    private fun executeWhatsappOpenChat(run: AgentRun, screen: String, decision: PlannerDecision) {
+        val contact = decision.recipient.ifBlank { decision.target }
+        if (!openApp("WhatsApp")) { chainReceipt(run, "whatsapp_open_chat", false, "WhatsApp did not open"); return }
+        waitForScreenReady(screen, APP_LAUNCH_TIMEOUT_MS) {
+            val svc = VoiceAccessibilityService.instance
+            if (svc == null) { chainReceipt(run, "whatsapp_open_chat", false, "accessibility unavailable"); return@waitForScreenReady }
+            svc.tapExactLabel("Search")
+            val searchScreen = currentScreenSnapshot()
+            waitForScreenReady(searchScreen, ACTION_CHANGE_TIMEOUT_MS) {
+                if (!svc.execute(VoiceCommand.TypeText(contact))) {
+                    chainReceipt(run, "whatsapp_open_chat", false, "could not type contact search"); return@waitForScreenReady
+                }
+                val results = currentScreenSnapshot()
+                waitForScreenReady(results, ACTION_CHANGE_TIMEOUT_MS) {
+                    when (svc.tapExactLabel(contact)) {
+                        1 -> {
+                            val chat = currentScreenSnapshot()
+                            waitForScreenReady(chat, ACTION_CHANGE_TIMEOUT_MS) {
+                                val snap = currentScreenSnapshot()
+                                val ok = snap.contains("com.whatsapp") && snap.contains(contact, true) && svc.hasEditableField()
+                                if (ok) run.artifacts["whatsapp_contact"] = contact
+                                chainReceipt(run, "whatsapp_open_chat", ok,
+                                    if (ok) "chat header matches $contact; nothing sent" else "chat header not verified for $contact")
+                            }
+                        }
+                        -1 -> chainReceipt(run, "whatsapp_open_chat", false, "ambiguous contact rows for $contact; ask user")
+                        else -> chainReceipt(run, "whatsapp_open_chat", false, "contact row not found: $contact")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun executeWhatsappSend(run: AgentRun, screen: String, decision: PlannerDecision) {
+        val contact = run.artifacts["whatsapp_contact"]
+        if (contact.isNullOrBlank()) {
+            chainReceipt(run, "whatsapp_send", false, "precondition: whatsapp_open_chat must verify first"); return
+        }
+        var text = decision.message.ifBlank { decision.target }
+        if (text.contains("\$clipboard")) {
+            val clip = run.artifacts["clipboard"]
+            if (clip.isNullOrBlank()) { chainReceipt(run, "whatsapp_send", false, "\$clipboard unbound"); return }
+            text = text.replace("\$clipboard", clip)
+        }
+        val svc = VoiceAccessibilityService.instance
+        if (svc == null || !svc.execute(VoiceCommand.TypeText(text))) {
+            chainReceipt(run, "whatsapp_send", false, "could not fill message box; nothing sent"); return
+        }
+        // STOP-BEFORE-COMMIT: exact recipient + exact draft, user must confirm.
+        confirmExtension("Send to $contact on WhatsApp: “$text”?") {
+            val before = currentScreenSnapshot()
+            if (svc.tapExactLabel("Send") != 1) {
+                chainReceipt(run, "whatsapp_send", false, "Send button not found after confirmation; draft left unsent")
+                return@confirmExtension
+            }
+            waitForScreenReady(before, ACTION_CHANGE_TIMEOUT_MS) {
+                val snap = currentScreenSnapshot()
+                val verified = snap != before
+                chainReceipt(run, "whatsapp_send", verified,
+                    if (verified) "user confirmed; sent to $contact" else "send tapped but outcome unverified")
+            }
+        }
     }
 
     private fun executeAgentDirect(
@@ -1353,7 +1522,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         val prompt = if (context.isBlank()) question else "Earlier messages in this chat:\n$context\n\nQuestion: $question"
         executor.execute {
             val result = ai.ask(prompt)
-            val response = result.getOrElse { "AI request failed: ${it.message}" }.take(1200)
+            val response = result.getOrElse { "AI request failed: ${it.detail}" }.take(1200)
             main.post {
                 if (!awake || !epoch.accepts(token)) return@post
                 if (result.isSuccess) showSessionResponse(response)
@@ -1648,6 +1817,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         private const val ACTION_STOP = "com.seekit.siz.action.STOP"
         const val ACTION_SYSTEM_ASSIST = "com.seekit.siz.action.SYSTEM_ASSIST"
         private const val MAX_AGENT_ACTIONS = 12
+        private val DIRECT_CHAIN_ACTIONS = setOf("youtube_search", "verify_clipboard", "whatsapp_open_chat", "whatsapp_send")
         private const val MAX_PLANNER_TURNS = 20
         private const val MAX_INTERNAL_REPLANS = 2
         private const val MAX_PLANNER_REQUEST_RETRIES = 2

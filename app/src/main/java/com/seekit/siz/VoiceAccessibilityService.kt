@@ -224,6 +224,59 @@ class VoiceAccessibilityService : AccessibilityService() {
             label.contains("search suggestion") || label.startsWith("ad ")
     }
 
+
+    /** Exact-label tap, bypassing UiMemory/fuzzy scoring. Returns match count tapped (0/1), -1 if ambiguous. */
+    internal fun tapExactLabel(label: String): Int {
+        val wanted = normalize(label); if (wanted.isBlank()) return 0
+        val matches = mutableListOf<AccessibilityNodeInfo>()
+        val seen = hashSetOf<String>()
+        walk(rootInActiveWindow) { node ->
+            if (!node.isVisibleToUser || !node.isEnabled || node.isEditable) return@walk true
+            if (semanticMetadata(node).any { normalize(it) == wanted }) {
+                val action = clickableAncestor(node)
+                if (action != null && !action.isEditable) {
+                    val b = android.graphics.Rect().also(action::getBoundsInScreen)
+                    if (seen.add("${b.left}:${b.top}:${b.right}:${b.bottom}")) matches += action
+                }
+            }; true
+        }
+        if (matches.size != 1) return if (matches.isEmpty()) 0 else -1
+        val t = matches[0]
+        return if (t.performAction(AccessibilityNodeInfo.ACTION_CLICK) || clickNearestParent(t) || gestureAt(t, 70L)) 1 else 0
+    }
+
+    /** Tap overflow (three dots) of topmost query-matching YouTube result card. */
+    internal fun tapResultOverflow(query: String): Boolean {
+        if (rootInActiveWindow?.packageName?.toString() != "com.google.android.youtube") return false
+        val q = normalize(query); if (q.isBlank()) return false
+        var bestTop = Int.MAX_VALUE; var bestBottom = 0
+        walk(rootInActiveWindow) { node ->
+            if (!node.isVisibleToUser || node.isEditable) return@walk true
+            val labels = semanticMetadata(node).map(::normalize)
+            if (labels.any(::isUnsafeMediaLabel)) return@walk true
+            val score = labels.maxOfOrNull { matchScore(q, it) } ?: 0
+            if (score >= 68) {
+                val b = android.graphics.Rect().also(node::getBoundsInScreen)
+                if (!b.isEmpty && b.top < bestTop) { bestTop = b.top; bestBottom = b.bottom }
+            }; true
+        }
+        if (bestTop == Int.MAX_VALUE) return false
+        var target: AccessibilityNodeInfo? = null; var targetRight = -1
+        walk(rootInActiveWindow) { node ->
+            if (!node.isVisibleToUser || !node.isEnabled || node.isEditable) return@walk true
+            val labels = semanticMetadata(node).map(::normalize)
+            if (labels.none { it == "more actions" || it.contains("overflow") }) return@walk true
+            val action = clickableAncestor(node) ?: return@walk true
+            val b = android.graphics.Rect().also(action::getBoundsInScreen)
+            // Overflow sits in same card band (allow title/menu vertical offset).
+            if (b.top >= bestTop - 40 && b.top <= bestBottom + 240 && b.right > targetRight) {
+                target = action; targetRight = b.right
+            }; true
+        }
+        val t = target ?: return false
+        return t.performAction(AccessibilityNodeInfo.ACTION_CLICK) || clickNearestParent(t) || gestureAt(t, 70L)
+    }
+
     private fun activateBestMatch(query: String, longPress: Boolean): Boolean {
         val normalizedQuery = normalize(query)
         if (normalizedQuery.isBlank()) return false
