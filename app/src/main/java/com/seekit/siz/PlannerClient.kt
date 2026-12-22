@@ -106,7 +106,7 @@ class PlannerClient(private val context: Context) {
             .put("stream", false)
             .put("temperature", 0.1)
             .put("messages", JSONArray()
-                .put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
+                .put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT + "\n\n" + CapabilityCatalog.block()))
                 .put(JSONObject().put("role", "user").put("content", userState)))
         if (profile.deepSeek) {
             body.put("thinking", JSONObject().put("type", "disabled"))
@@ -140,22 +140,46 @@ class PlannerClient(private val context: Context) {
      */
     fun answer(question: String, sources: String, context: String = ""): Result<String> = runCatching {
         val profile = settings.current()
-        val (endpoint, model, apiKey) = profile
+        complete(
+            profile,
+            system = if (profile.local) LOCAL_PROMPT else ANSWER_PROMPT,
+            user = buildString {
+                if (context.isNotBlank()) append("CONVERSATION SO FAR:\n").append(context).append("\n\n")
+                append("QUESTION: ").append(question).append("\n\nSOURCES:\n").append(sources)
+            },
+            temperature = 0.2,
+        )
+    }
 
+    /**
+     * Plain conversational reply for small talk / opinions / capability questions. No sources block, and the
+     * system prompt forbids search-flavoured refusals — "how are you?" must never mention search.
+     */
+    fun chat(question: String, context: String = ""): Result<String> = runCatching {
+        complete(
+            settings.current(),
+            system = CapabilityCatalog.chatSystemPrompt(),
+            user = buildString {
+                if (context.isNotBlank()) append("CONVERSATION SO FAR:\n").append(context).append("\n\n")
+                append(question)
+            },
+            temperature = 0.6,
+        )
+    }
+
+    /** One chat-completion round trip against the configured profile. Throws on HTTP/parse failure. */
+    private fun complete(profile: ModelEndpoint, system: String, user: String, temperature: Double): String {
+        val (endpoint, model, apiKey) = profile
         val body = JSONObject()
             .put("model", model)
             .put("stream", false)
-            .put("temperature", 0.2)
+            .put("temperature", temperature)
             .put("messages", JSONArray()
-                .put(JSONObject().put("role", "system").put("content", if (profile.local) LOCAL_PROMPT else ANSWER_PROMPT))
-                .put(JSONObject().put("role", "user").put("content", buildString {
-                    if (context.isNotBlank()) append("CONVERSATION SO FAR:\n").append(context).append("\n\n")
-                    append("QUESTION: ").append(question).append("\n\nSOURCES:\n").append(sources)
-                })))
+                .put(JSONObject().put("role", "system").put("content", system))
+                .put(JSONObject().put("role", "user").put("content", user)))
         if (profile.deepSeek) {
             body.put("thinking", JSONObject().put("type", "disabled"))
         }
-
         val connection = URL(endpoint).openConnection() as HttpURLConnection
         try {
             connection.instanceFollowRedirects = false
@@ -170,7 +194,7 @@ class PlannerClient(private val context: Context) {
             val response = (if (ok) connection.inputStream else connection.errorStream)
                 .bufferedReader().use { it.readText() }
             require(ok) { "Answer HTTP ${connection.responseCode}" }
-            JSONObject(response).getJSONArray("choices").getJSONObject(0)
+            return JSONObject(response).getJSONArray("choices").getJSONObject(0)
                 .getJSONObject("message").getString("content").trim()
         } finally {
             connection.disconnect()
@@ -178,7 +202,7 @@ class PlannerClient(private val context: Context) {
     }
 
     companion object {
-        private val ALLOWED_ACTIONS = setOf(
+        internal val ALLOWED_ACTIONS = setOf(
             "open_app", "tap", "long_press", "type_text", "submit", "scroll_down", "scroll_up",
             "swipe_up", "swipe_down", "swipe_left", "swipe_right", "back", "home", "recents",
             "notifications", "quick_settings", "done", "ask_user", "answer", "play_media", "search_app",
@@ -242,8 +266,8 @@ class PlannerClient(private val context: Context) {
             - Prices, dates, specs and any "current" fact must come from the sources. Quote the figure and say which
               source it came from in a few words (for example "Flipkart lists ...").
             - If the sources disagree, give the range and say so briefly.
-            - If the sources do not contain the answer, say plainly that you could not confirm it — never guess a
-              price or a date.
+            - If the sources do not contain the exact answer, never guess a price or a date and never reply
+              with a bare refusal: say what the closest source does show, then offer to open the full search.
             - No preamble, no "according to my sources", no restating the question. One short answer.
         """.trimIndent()
 

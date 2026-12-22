@@ -275,10 +275,15 @@ internal class ChatPage(
         val main = ContextCompat.getMainExecutor(appContext)
         io.execute {
             val answer = runCatching {
-                val sources = if (!planner.local && query != null) {
-                    WebSearchClient.sourcesBlock(WebSearchClient.search(query))
-                } else "(no results)"
-                planner.answer(question, sources, history).getOrThrow()
+                when {
+                    // Small talk wins even inside a factual thread ("how are you?" after a price question).
+                    AnswerIntent.isConversational(question) -> planner.chat(question, history).getOrThrow()
+                    // Crypto fast path: live keyless price, no model, no snippet lottery.
+                    query != null -> CryptoClient.answerFor(query) ?: factualAnswer(planner, question, query, history)
+                    // Small talk / opinions / capability questions, and anything non-factual: plain chat.
+                    // Chat cannot run phone commands, so the default here is conversation, never search.
+                    else -> planner.chat(question, history).getOrThrow()
+                }
             }
             main.execute {
                 answer.fold(
@@ -289,6 +294,21 @@ internal class ChatPage(
                 )
             }
         }
+    }
+
+    /**
+     * Factual route: search + sourced answer. Empty search or an unconfirmed answer becomes an honest
+     * fallback (what was found + next step), never a bare "couldn't find". Local models keep the old
+     * no-live-web answer path, since snippets are not sent to them.
+     */
+    private fun factualAnswer(planner: PlannerClient, question: String, query: String, history: String): String {
+        if (planner.local) return planner.answer(question, "(no results)", history).getOrThrow()
+        val results = WebSearchClient.search(query)
+        if (results.isEmpty()) return WebSearchClient.fallbackMessage(query, results, canOpenSearch = false)
+        val text = planner.answer(question, WebSearchClient.sourcesBlock(results), history).getOrThrow()
+        return if (WebSearchClient.looksUnconfirmed(text)) {
+            WebSearchClient.fallbackMessage(query, results, canOpenSearch = false)
+        } else text
     }
 
     private fun refreshThread(id: String) {

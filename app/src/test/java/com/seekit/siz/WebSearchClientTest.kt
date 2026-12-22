@@ -51,4 +51,56 @@ class WebSearchClientTest {
         val tiny = WebSearchClient.sourcesBlock(WebSearchClient.parse(serp), budget = 40)
         assertTrue("budget ignored: $tiny", tiny.length <= 40)
     }
+
+    @Test fun rewriteSharpensPriceWeatherAndNewsQueries() {
+        assertEquals(
+            "what is the bitcoin price today INR",
+            WebSearchClient.rewriteQuery("what is the bitcoin price"),
+        )
+        // Named currency / recency are not duplicated.
+        assertEquals(
+            "bitcoin price in USD today",
+            WebSearchClient.rewriteQuery("bitcoin price in USD today"),
+        )
+        assertEquals(
+            "weather in Meerut forecast today",
+            WebSearchClient.rewriteQuery("weather in Meerut"),
+        )
+        assertEquals(
+            "Android news latest today",
+            WebSearchClient.rewriteQuery("Android news"),
+        )
+        assertEquals("who is Ada Lovelace", WebSearchClient.rewriteQuery("who is Ada Lovelace?"))
+    }
+
+    @Test fun parsesLiteFallbackResults() {
+        val lite = """
+            <table>
+              <tr><td><a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fbtc&amp;rut=x" class='result-link'>Bitcoin price today</a></td></tr>
+              <tr><td class='result-snippet'>Bitcoin trades at <b>Rs. 81,23,456</b> today.</td></tr>
+            </table>
+        """.trimIndent()
+        val results = WebSearchClient.parseLite(lite)
+        assertEquals(1, results.size)
+        assertEquals("Bitcoin price today", results[0].title)
+        assertEquals("https://example.com/btc", results[0].url)
+        assertTrue(results[0].snippet.contains("81,23,456"))
+        assertTrue(WebSearchClient.parseLite("").isEmpty())
+    }
+
+    @Test fun fallbackIsNeverABareRefusal() {
+        val empty = WebSearchClient.fallbackMessage("bitcoin price", emptyList(), canOpenSearch = true)
+        assertTrue(empty.contains("couldn't pull a live result"))
+        assertTrue(empty.contains("search the web for bitcoin price"))
+
+        val withResults = WebSearchClient.fallbackMessage(
+            "bitcoin price", WebSearchClient.parse(serp), canOpenSearch = false,
+        )
+        assertTrue(withResults.contains("Closest:"))
+        assertTrue(withResults.contains("Realme P4 Power"))
+        assertTrue(withResults.contains("Try asking again"))
+
+        assertTrue(WebSearchClient.looksUnconfirmed("I could not confirm the price."))
+        assertFalse(WebSearchClient.looksUnconfirmed("Flipkart lists it at Rs. 21,999."))
+    }
 }
