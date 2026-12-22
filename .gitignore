@@ -8,3 +8,8 @@ captures/
 # build/IDE artefacts
 .kotlin/
 local.properties
+
+# signing material — never commit
+*.jks
+*.keystore
+*.password
