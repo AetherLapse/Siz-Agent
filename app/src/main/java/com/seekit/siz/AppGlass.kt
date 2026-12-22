@@ -14,7 +14,11 @@ internal class AppGlass(context: Context, content: View, radius: Int = 22, isDoc
         setColor(0xFF202024.toInt())
         setStroke(density.toInt(), 0x22FFFFFF)
     }
-    private val lens = LiquidGlassView(context).apply {
+    // The library consumes ACTION_DOWN even with press effects disabled. Keep the
+    // decorative layer out of dispatch so unhandled taps reach the card itself.
+    private val lens = object : LiquidGlassView(context) {
+        override fun dispatchTouchEvent(event: android.view.MotionEvent) = false
+    }.apply {
         material = GlassMaterial.CLEAR
         cornerRadius = radius * density
         glassTint = if (isDock) 0x16FFFFFF else 0x20FFFFFF
@@ -31,7 +35,8 @@ internal class AppGlass(context: Context, content: View, radius: Int = 22, isDoc
         enableEdgeHighlight = true
         enableSensorHighlight = false
         dispersionStrength = .04f
-        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        isFocusable = false
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     }
 
     init {

@@ -62,6 +62,14 @@ object SkillCatalog {
         }
     }
 
+    fun search(query: String): List<SizSkill> {
+        val words = query.trim().split(Regex("""\s+"""))
+        return all.filter { skill ->
+            val text = "${skill.category} ${skill.title} ${skill.example}"
+            words.all { text.contains(it, ignoreCase = true) }
+        }
+    }
+
     fun shortlist(goal: String, limit: Int = 8): List<SizSkill> {
         val tokens = Regex("[a-z0-9]+").findAll(goal.lowercase(Locale.ROOT))
             .map { it.value }.filter { it.length > 2 }.toSet()

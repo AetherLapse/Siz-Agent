@@ -472,50 +472,137 @@ class SizAppShell(
 
     private fun buildCommands(list: LinearLayout) {
         list.addView(title("Commands"))
-        list.addView(caption("${SkillCatalog.all.size} examples. Tap a category to explore."), gap())
-        SkillCatalog.all.groupBy { it.category }.forEach { (group, skills) ->
-            val card = column().apply { setPadding(px(14), px(4), px(14), px(4)) }
-            val label = TextView(context).apply {
-                text = group
-                textSize = 16f
-                setTextColor(Color.WHITE)
-                setTypeface(typeface, Typeface.BOLD)
+        val search = field("Search commands or apps", "").apply {
+            background = null
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+            setOnEditorActionListener { view, action, _ ->
+                if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) false
+                else {
+                    androidx.core.view.WindowCompat.getInsetsController(this@SizAppShell.context.window, view)
+                        .hide(androidx.core.view.WindowInsetsCompat.Type.ime())
+                    view.clearFocus()
+                    true
+                }
             }
-            val count = caption("${skills.size}   ＋")
+        }
+        val clear = caption("×").apply {
+            gravity = Gravity.CENTER
+            textSize = 24f
+            contentDescription = "Clear search"
+            visibility = View.GONE
+            setOnClickListener { search.text.clear() }
+        }
+        list.addView(AppGlass(context, LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(search, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(clear, px(48), px(48))
+        }, 26), gap())
+
+        val browse = column()
+        val results = column()
+        list.addView(browse)
+        list.addView(results)
+        browse.addView(section("TRY SAYING"))
+        browse.addRecipes(SkillCatalog.all.filter { it.id in setOf("screen.ocr", "time.timer", "apps.install") })
+        browse.addView(section("ALL CATEGORIES"))
+        SkillCatalog.all.groupBy { it.category }.forEach { (group, skills) ->
+            val arrow = ImageView(context).apply {
+                setImageResource(R.drawable.ic_back_circle_arrow)
+                rotation = 180f
+            }
             val header = LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = px(52)
-                isFocusable = true
-                addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                addView(count)
+                setPadding(px(18), px(12), px(16), px(12))
+                minimumHeight = px(60)
+                addView(caption(group).apply {
+                    setTextColor(Color.WHITE)
+                    textSize = 17f
+                    typeface = Typeface.DEFAULT_BOLD
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(caption(skills.size.toString()).apply { setPadding(0, 0, px(12), 0) })
+                addView(arrow, px(20), px(20))
             }
             val details = column().apply { visibility = View.GONE }
-            header.setOnClickListener {
-                if (details.childCount == 0) {
-                    // Keep each lens small even when an app category has dozens of recipes.
-                    skills.chunked(4).forEach { batch ->
-                        val recipes = column().apply { setPadding(px(16), px(14), px(16), 0) }
-                        batch.forEach { skill ->
-                            recipes.addView(caption(skill.title))
-                            recipes.addView(TextView(context).apply {
-                                text = "“${skill.example}”"
-                                setTextColor(Color.WHITE)
-                                textSize = 16f
-                                setPadding(0, px(3), 0, px(3))
-                            })
-                            recipes.addView(caption(skill.requirement).apply { textSize = 12f }, gap())
-                        }
-                        details.addView(AppGlass(context, recipes), gap())
-                    }
+            browse.addView(AppGlass(context, header).apply {
+                isFocusable = true
+                setOnClickListener {
+                    val expand = details.visibility == View.GONE
+                    if (expand && details.childCount == 0) details.addRecipes(skills)
+                    details.visibility = if (expand) View.VISIBLE else View.GONE
+                    arrow.animate().rotation(if (expand) 270f else 180f).setDuration(180).start()
+                    if (expand) details.enterPage(1)
                 }
-                val expand = details.visibility != View.VISIBLE
-                details.visibility = if (expand) View.VISIBLE else View.GONE
-                count.text = if (expand) "${skills.size}   −" else "${skills.size}   ＋"
-            }
-            card.addView(header)
-            list.addView(AppGlass(context, card), gap())
-            list.addView(details)
+            }, gap())
+            browse.addView(details)
         }
+        search.doAfterTextChanged {
+            val query = it.toString().trim()
+            val searching = query.isNotEmpty()
+            clear.visibility = if (searching) View.VISIBLE else View.GONE
+            browse.visibility = if (searching) View.GONE else View.VISIBLE
+            results.removeAllViews()
+            if (searching) {
+                val matches = SkillCatalog.search(query)
+                results.addView(section(if (matches.size == 1) "1 RESULT" else "${matches.size} RESULTS"))
+                if (matches.isEmpty()) results.addView(caption("Try an app name, “timer” or “screen”."))
+                else results.addRecipes(matches)
+            }
+        }
+    }
+
+    private fun LinearLayout.addRecipes(skills: List<SizSkill>) {
+        val batches = skills.chunked(4).iterator()
+        val more = caption("Show more").apply {
+            gravity = Gravity.CENTER
+            minimumHeight = px(48)
+            isFocusable = true
+        }
+        fun loadPage() {
+            removeView(more)
+            repeat(2) {
+                if (!batches.hasNext()) return
+                val recipes = column()
+                batches.next().forEachIndexed { index, skill ->
+                    if (index > 0) recipes.addView(View(context).apply { setBackgroundColor(0x22FFFFFF) },
+                        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
+                            marginStart = px(16)
+                            marginEnd = px(16)
+                        })
+                    val labels = column().apply {
+                        addView(caption(skill.example).apply {
+                            setTextColor(Color.WHITE)
+                            textSize = 16f
+                        })
+                        addView(caption(skill.requirement).apply {
+                            textSize = 13f
+                            setPadding(0, px(4), 0, 0)
+                        })
+                    }
+                    recipes.addView(LinearLayout(context).apply {
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(px(16), px(14), px(16), px(14))
+                        addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                        addView(ImageView(context).apply {
+                            setImageResource(R.drawable.ic_siz_copy)
+                            alpha = .75f
+                        }, LinearLayout.LayoutParams(px(20), px(20)).apply { marginStart = px(12) })
+                        isFocusable = true
+                        contentDescription = "Copy “${skill.example}”. ${skill.requirement}"
+                        setOnClickListener {
+                            context.getSystemService(android.content.ClipboardManager::class.java)
+                                .setPrimaryClip(android.content.ClipData.newPlainText("Siz command", skill.example))
+                            if (android.os.Build.VERSION.SDK_INT < 33) {
+                                android.widget.Toast.makeText(context, "Command copied", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    })
+                }
+                addView(AppGlass(context, recipes), gap())
+            }
+            if (batches.hasNext()) addView(more, gap())
+        }
+        more.setOnClickListener { loadPage() }
+        loadPage()
     }
 
     private fun moveIndicator(animated: Boolean) {
