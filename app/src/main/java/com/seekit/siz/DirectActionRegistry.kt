@@ -715,10 +715,9 @@ object DirectActionRegistry {
             .flatMap { it.plannerNames }.sorted()
         val catalog = buildString {
             appendLine("Compose chains using ONLY these actions. Args may reference \$variables bound by earlier steps.")
-            appendLine("Detailed tools for this goal:")
             for (entry in detailed) appendLine(catalogLine(entry))
             if (rest.isNotEmpty()) {
-                appendLine("Other available actions (names only; use when clearly needed): ${rest.joinToString(", ")}")
+                appendLine("Other available actions: ${rest.joinToString(",")}")
             }
             append("Control verbs (not actions): ${plannerControlActions.joinToString(", ")}.")
         }
@@ -745,14 +744,11 @@ object DirectActionRegistry {
             append("]")
         }
         if (entry.confirmation == Confirmation.STOP_BEFORE_COMMIT) {
-            append(" [stops for user confirmation before committing]")
+            append(" [confirm first]")
         }
-        // Verify detail only where it changes planner behaviour (commit
-        // stops and variable-producing chain steps); generic screen steps
-        // would make the filtered catalogue longer than the full one.
-        if (entry.confirmation == Confirmation.STOP_BEFORE_COMMIT || entry.produces.isNotEmpty()) {
-            append(" [verify: ${entry.verify.take(80)}]")
-        }
+        // No verify snippet here: verification is enforced by executor
+        // receipts, and even an 80-char snippet per commit/variable step
+        // made this filtered catalogue longer than the full one.
     }
 
     fun plannerCatalog(): String = buildString {
