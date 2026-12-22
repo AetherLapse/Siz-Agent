@@ -1,6 +1,7 @@
 package com.seekit.siz
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SizSwitchStyleTest {
@@ -25,5 +26,22 @@ class SizSwitchStyleTest {
 
     @Test fun thumbStaysWhite() {
         assertEquals(0xFFFFFFFF.toInt(), SizSwitchStyle.THUMB)
+    }
+
+    @Test fun offTrackIsDarkGlassNotWashedWhite() {
+        // The old 0x33FFFFFF track vanished into the glass cards. Off must stay
+        // opaque charcoal so the white thumb reads against it.
+        assertEquals(0xFF, SizSwitchStyle.TRACK_OFF ushr 24)
+        assertTrue((SizSwitchStyle.TRACK_OFF and 0xFF) < 0x40)
+        assertEquals(SizSwitchStyle.TRACK_OFF_TOP, SizSwitchStyle.trackTopColor(0f))
+        assertEquals(SizSwitchStyle.TRACK_ON_TOP, SizSwitchStyle.trackTopColor(1f))
+    }
+
+    @Test fun glyphCrossfadesMinusToCheck() {
+        assertEquals(255, SizSwitchStyle.glyphOffAlpha(0f))
+        assertEquals(0, SizSwitchStyle.glyphOnAlpha(0f))
+        assertEquals(0, SizSwitchStyle.glyphOffAlpha(1f))
+        assertEquals(255, SizSwitchStyle.glyphOnAlpha(1f))
+        assertEquals(128, SizSwitchStyle.glyphOnAlpha(.5f))
     }
 }
