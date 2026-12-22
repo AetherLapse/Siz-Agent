@@ -17,9 +17,13 @@ and verifies what actually happened. Say **"Sis"** — or hold the assistant but
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/license-MIT-6B7280?style=for-the-badge" alt="License: MIT">
   </a>
+  <a href="https://aetherlapse.github.io/Siz-Agent/">
+    <img src="https://img.shields.io/badge/Website-Landing_Page-E10600?style=for-the-badge" alt="Siz landing page">
+  </a>
 </p>
 
 <p align="center">
+  <a href="https://aetherlapse.github.io/Siz-Agent/"><b>🌐 Landing page</b></a> ·
   <i>Wake word runs on-device. Commands run locally. The cloud is only called when a question actually needs it.</i>
 </p>
 
@@ -182,6 +186,26 @@ These are the things being built right now — not promises, not shipped:
 - The wake-word model and all direct actions run on-device. The planner and web answers are
   cloud calls, and are the only traffic that leaves the phone.
 - Architecture, interface states and testing notes: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+## Privacy
+
+Siz is local-first, and the split is simple:
+
+- **Stays on your phone:** the "Sis" wake word (sherpa-onnx, on-device, no audio
+  leaves the device while idle), all 137 local commands (torch, volume, alarms,
+  calls, media, timers...), on-device maths, and your settings and saved keys.
+- **Leaves only when you ask for something that needs it:**
+  - Multi-step / screen-driving requests go to the planner endpoint **you**
+    configure with **your own API key** (DeepSeek today). Siz has no server in
+    between and no subscription; the request goes from your phone to your provider.
+  - Factual questions use keyless web search (DuckDuckGo).
+  - Screen summarise/translate runs only with your confirmation.
+- **No analytics, no trackers, no Siz account.** There is nothing to sign up for.
+- **Permissions are opt-in per feature.** Microphone and overlay for voice and
+  the pill; accessibility only if you want screen reading/planner actions;
+  notification access only for media/now-playing. Skip what you don't want.
+
+Landing page: https://aetherlapse.github.io/Siz-Agent/
 
 ## Build
 
