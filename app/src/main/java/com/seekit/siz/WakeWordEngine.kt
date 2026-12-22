@@ -35,7 +35,14 @@ class WakeWordEngine(
     private fun phrase() = prefs.getString(WakePhrase.KEY, WakePhrase.DEFAULT) ?: WakePhrase.DEFAULT
     private fun streamFor(kws: KeywordSpotter, phrase: String): OnlineStream =
         if (phrase == WakePhrase.DEFAULT) kws.createStream()
-        else kws.createStream(WakePhrase.tokens(phrase, vocabulary) + " :1.5 #0.25 @CUSTOM")
+        else runCatching {
+            kws.createStream(WakePhrase.tokens(phrase, vocabulary) + " :2.0 #0.20 @CUSTOM")
+        }.getOrElse { error ->
+            // A phrase that cannot be segmented must not kill the worker:
+            // fall back to the default keyword and surface the error.
+            main.post { onError(error) }
+            kws.createStream()
+        }
 
     private val lock = Any()
     private val main = Handler(Looper.getMainLooper())
@@ -101,7 +108,7 @@ class WakeWordEngine(
                         keywordsFile = "$MODEL_DIR/keywords.txt",
                         keywordsScore = 1.5f,
                         keywordsThreshold = 0.25f,
-                        numTrailingBlanks = 0,
+                        numTrailingBlanks = 1,
                     ),
                 )
             } else {
@@ -156,7 +163,7 @@ class WakeWordEngine(
                 while (running && kws.isReady(active)) {
                     kws.decode(active)
                     val keyword = kws.getResult(active).keyword
-                    if (keyword.isNotBlank() && (activePhrase == WakePhrase.DEFAULT || keyword == "CUSTOM")) {
+                    if (keyword.isNotBlank()) {
                         running = false
                         detected = true
                         break
