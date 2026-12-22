@@ -391,14 +391,21 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                 return
             }
             CommandRouter.Kind.PLANNER -> {
+                // Small talk / capability questions go to plain chat, never search or the action planner.
+                if (AnswerIntent.isConversational(text)) {
+                    answer(text, ::finishCommandSession)
+                    return
+                }
                 val query = prior?.let { ChatThreads.searchQuery(it, text, now) }
                     ?: text.takeIf(AnswerIntent::looksFactual)
                 if (query != null && planner.isConfigured()) startSearchAnswer(query)
+                else if (query != null && CryptoClient.detect(query) != null) startSearchAnswer(query)
                 else startAgentPlan(text)
                 return
             }
             CommandRouter.Kind.SINGLE -> {
-                executePlan(listOf(CommandParser.parse(text)))
+                if (AnswerIntent.isConversational(text)) answer(text, ::finishCommandSession)
+                else executePlan(listOf(CommandParser.parse(text)))
                 return
             }
             CommandRouter.Kind.JEV -> Unit // only reachable while RouterFlags.USE_JEV is true
@@ -729,17 +736,41 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     }
 
     private fun startSearchAnswer(query: String) {
-        if (planner.local) {
-            answer(query, ::finishCommandSession)
-            return
-        }
         diagnostics.record("Web search selected for a factual question")
         updateState(VoiceOrbView.State.CONNECTING, "Searching")
         overlay?.showProgress("Searching the web for “${query.take(60)}”")
         val token = epoch.current()
         val context = commandContext
         executor.execute {
+            // Crypto fast path first: live keyless price, works even with a local model / no planner key.
+            val crypto = CryptoClient.answerFor(query)
+            if (crypto != null) {
+                main.post {
+                    if (!awake || !epoch.accepts(token)) return@post
+                    diagnostics.record("Crypto price from CoinGecko")
+                    showSessionResponse(crypto, "SIZ · LIVE PRICE")
+                    finishCommandSession()
+                }
+                return@execute
+            }
+            if (planner.local || !planner.isConfigured()) {
+                // Local model: no snippets are sent to it, keep the plain answer path.
+                main.post { if (awake && epoch.accepts(token)) answer(query, ::finishCommandSession) }
+                return@execute
+            }
             val results = WebSearchClient.search(query)
+            if (results.isEmpty()) {
+                main.post {
+                    if (!awake || !epoch.accepts(token)) return@post
+                    diagnostics.record("Search returned no results")
+                    showSessionResponse(
+                        WebSearchClient.fallbackMessage(query, results, canOpenSearch = true),
+                        "SIZ · UNCONFIRMED",
+                    )
+                    finishCommandSession()
+                }
+                return@execute
+            }
             val sources = WebSearchClient.sourcesBlock(results)
             val answer = planner.answer(query, sources, context)
             main.post {
@@ -747,7 +778,14 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                 answer.fold(
                     onSuccess = { text ->
                         diagnostics.record("Answer from ${results.size} search result(s)")
-                        showSessionResponse(text, if (results.isEmpty()) "SIZ · UNCONFIRMED" else "")
+                        if (WebSearchClient.looksUnconfirmed(text)) {
+                            showSessionResponse(
+                                WebSearchClient.fallbackMessage(query, results, canOpenSearch = true),
+                                "SIZ · UNCONFIRMED",
+                            )
+                        } else {
+                            showSessionResponse(text)
+                        }
                         finishCommandSession()
                     },
                     onFailure = { error ->
@@ -1352,7 +1390,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         val context = commandContext
         val prompt = if (context.isBlank()) question else "Earlier messages in this chat:\n$context\n\nQuestion: $question"
         executor.execute {
-            val result = ai.ask(prompt)
+            val result = ai.ask(prompt, conversational = true)
             val response = result.getOrElse { "AI request failed: ${it.message}" }.take(1200)
             main.post {
                 if (!awake || !epoch.accepts(token)) return@post
