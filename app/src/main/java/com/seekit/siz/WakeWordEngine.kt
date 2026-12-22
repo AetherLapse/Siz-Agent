@@ -26,6 +26,17 @@ class WakeWordEngine(
     private val onWake: () -> Unit,
     private val onError: (Throwable) -> Unit,
 ) {
+    private val prefs = context.getSharedPreferences("siz", Context.MODE_PRIVATE)
+    private val vocabulary by lazy {
+        context.assets.open("kws/tokens.txt").bufferedReader().useLines { lines ->
+            lines.map { it.substringBefore(' ') }.toSet()
+        }
+    }
+    private fun phrase() = prefs.getString(WakePhrase.KEY, WakePhrase.DEFAULT) ?: WakePhrase.DEFAULT
+    private fun streamFor(kws: KeywordSpotter, phrase: String): OnlineStream =
+        if (phrase == WakePhrase.DEFAULT) kws.createStream()
+        else kws.createStream(WakePhrase.tokens(phrase, vocabulary) + " :1.5 #0.25 @CUSTOM")
+
     private val lock = Any()
     private val main = Handler(Looper.getMainLooper())
 
@@ -68,7 +79,7 @@ class WakeWordEngine(
         var detected = false
         try {
             check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                "Microphone permission is required for the Sis wake word"
+                "Microphone permission is required for wake detection"
             }
 
             val existingSpotter = synchronized(lock) { spotter }
@@ -106,7 +117,8 @@ class WakeWordEngine(
             }
             if (!running || released) return
 
-            stream = kws.createStream()
+            var activePhrase = phrase()
+            stream = streamFor(kws, activePhrase)
             val minimum = AudioRecord.getMinBufferSize(
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
@@ -132,10 +144,19 @@ class WakeWordEngine(
                     if (running) Thread.yield()
                     continue
                 }
-                stream.acceptWaveform(FloatArray(count) { pcm[it] / 32768.0f }, SAMPLE_RATE)
-                while (running && kws.isReady(stream)) {
-                    kws.decode(stream)
-                    if (kws.getResult(stream).keyword.isNotBlank()) {
+                val requested = phrase()
+                if (requested != activePhrase) {
+                    val replacement = streamFor(kws, requested)
+                    stream?.release()
+                    stream = replacement
+                    activePhrase = requested
+                }
+                val active = checkNotNull(stream)
+                active.acceptWaveform(FloatArray(count) { pcm[it] / 32768.0f }, SAMPLE_RATE)
+                while (running && kws.isReady(active)) {
+                    kws.decode(active)
+                    val keyword = kws.getResult(active).keyword
+                    if (keyword.isNotBlank() && (activePhrase == WakePhrase.DEFAULT || keyword == "CUSTOM")) {
                         running = false
                         detected = true
                         break

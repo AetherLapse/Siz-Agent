@@ -25,6 +25,8 @@ object SkillCatalog {
             fun recipe(id: String, group: String, title: String, example: String, requirement: String) {
                 add(SizSkill(id, group, title, example, requirement))
             }
+            recipe("apps.install", "Apps", "Install an app", "Install Telegram", "Review and confirm in Google Play")
+            recipe("screen.ocr", "Screen", "Read screen text locally", "Read my screen", "Android 11+, screen controls and confirmation")
             recipe("media.youtube", "Media", "Play a YouTube video", "Play paneer tikka recipe on YouTube for me", "YouTube key + app; playback must be verified")
             recipe("media.spotify", "Media", "Play on Spotify", "Play Raabta on Spotify", "Spotify + screen controls; account restrictions may apply")
             recipe("media.ytmusic", "Media", "Play on YouTube Music", "Play Perfect on YouTube Music", "YouTube Music; provider dependent")

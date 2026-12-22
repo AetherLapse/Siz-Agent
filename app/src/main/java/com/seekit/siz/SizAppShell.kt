@@ -12,9 +12,10 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Switch
+import androidx.appcompat.widget.SwitchCompat
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
+import androidx.core.widget.doAfterTextChanged
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AlertDialog
 import com.seekit.siz.databinding.ActivityMainBinding
@@ -23,6 +24,7 @@ class SizAppShell(
     private val context: AppCompatActivity,
     private val binding: ActivityMainBinding,
     savedState: Bundle?,
+    private val wakeChanged: () -> Unit,
 ) {
     private val density = context.resources.displayMetrics.density
     private fun px(value: Int) = (value * density).toInt()
@@ -33,7 +35,17 @@ class SizAppShell(
     private val tabIcons = Array(tabs.size) { ImageView(context) }
     private val tabFrames = Array(tabs.size) { FrameLayout(context) }
     private val dock = LinearLayout(context).apply { setPadding(px(6), px(6), px(6), px(6)) }
-    private val navGlass = AppGlass(context, dock, 32, isDock = true)
+    private val indicator = View(context).apply {
+        background = GradientDrawable().apply {
+            setColor(0x30FFFFFF)
+            cornerRadius = px(25).toFloat()
+        }
+    }
+    private val dockContent = FrameLayout(context).apply {
+        addView(indicator, FrameLayout.LayoutParams(px(78), px(50), Gravity.CENTER_VERTICAL))
+        addView(dock)
+    }
+    private val navGlass = AppGlass(context, dockContent, 32, isDock = true)
     private var selectedTab = 0
     private val chatBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() = chat.showList()
@@ -47,7 +59,21 @@ class SizAppShell(
     private val defaultPlayerSubtitle = caption("")
     private val prefs = context.getSharedPreferences("siz", 0)
     private val steps = mutableListOf<LinearLayout>()
-    private val extras = column()
+    private enum class Branch(val label: String, val description: String) {
+        APP("App Settings", "Glass and appearance"),
+        SIZ("Siz Settings", "Activation, permissions, music and diagnostics"),
+        API("API/LLM Settings", "Models, endpoints and API keys"),
+        CHAT("Chat Settings", "Messages and timestamps"),
+        CREDITS("Credits", "About Siz and open source tools"),
+    }
+    private val menu = column()
+    private val assistantExtras = column()
+    private val sections = Branch.entries.associateWith { column() }
+    private var branch = Branch.entries.find { it.name == savedState?.getString("settingsBranch") }
+    private val settingsBack = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = openBranch(null)
+    }
+    private val up = backCircle(context, "Back to Settings") { openBranch(null) }
     private val optional = column()
     private val essentials = column()
     private val stepTitle = section("")
@@ -86,9 +112,9 @@ class SizAppShell(
         addView(AppGlass(context, content), gap())
     }
 
-    fun addPermissionControl(label: String, explanation: String, essential: Boolean = false, onClick: () -> Unit): BeamButton {
-        val button = BeamButton(context).apply { text = label; setOnClickListener { onClick() } }
-        (if (essential) essentials else optional).card(caption(explanation), button)
+    fun addPermissionControl(label: String, explanation: String, essential: Boolean = false, onClick: () -> Unit): PermissionSwitch {
+        val button = PermissionSwitch(context).apply { text = label; setOnClickListener { onClick() } }
+        (if (essential) essentials else optional).card(button, caption(explanation))
         return button
     }
 
@@ -97,22 +123,32 @@ class SizAppShell(
         root.addView(contentArea)
         pages.forEach { contentArea.addView(it) }
         settings.addView(stepTitle)
-        settings.addView(heading)
+        settings.addView(LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(up, LinearLayout.LayoutParams(px(48), px(48)).apply { marginEnd = px(14) })
+            heading.setPadding(0, 0, 0, 0)
+            addView(heading, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            minimumHeight = px(52)
+        }, gap())
+        settings.addView(menu)
+        sections.values.forEach { settings.addView(it) }
+        val assistant = sections.getValue(Branch.SIZ)
         fun group(name: String) = column().also {
             it.addView(section(name))
             steps.add(it)
-            settings.addView(it)
+            assistant.addView(it)
         }
         group("VOICE & OVERLAY").apply {
             addView(essentials)
-            card(caption("Show the listener and answers over other apps."), binding.overlayButton)
+            card(binding.overlayButton, caption("Show the listener and answers over other apps."))
         }
         group("ACTIVATION").apply {
             card(binding.activationDescription, binding.wakeWordButton, binding.systemAssistantButton)
-            card(caption("Unrestricted battery use can help hands-free listening stay active."), binding.batteryButton)
+            wakeSettings()
+            card(binding.batteryButton, caption("Unrestricted battery use can help hands-free listening stay active."))
         }
         group("OPTIONAL FEATURES").apply {
-            card(caption("Accessibility lets Siz read screen labels, tap controls, type and navigate for you."), binding.accessibilityButton)
+            card(binding.accessibilityButton, caption("Accessibility lets Siz read screen labels, tap controls, type and navigate for you."))
             addView(optional)
         }
         group("ASSISTANT").apply {
@@ -127,26 +163,10 @@ class SizAppShell(
         settings.addView(skip, gap().apply { height = px(56) })
         skip.gravity = Gravity.CENTER
         skip.setOnClickListener { showSetup(-1) }
-        settings.addView(extras)
-        extras.addView(section("APPEARANCE"))
-        extras.card(glassSwitch("Glass refraction", "Bend the backdrop along glass edges.", GlassPrefs.sdfEnabled(context)) {
-            GlassPrefs.setSdfEnabled(context, it)
-            updateGlass(root)
-        }, glassSwitch("Glass blur", "Soften the dots behind glass.", GlassPrefs.liveBlurEnabled(context)) {
-            GlassPrefs.setLiveBlurEnabled(context, it)
-            updateGlass(root)
-        })
-        extras.addView(section("MUSIC"))
-        extras.addView(AppGlass(context, defaultPlayerRow()), gap().apply { height = px(76) })
-        extras.addView(section("CONNECTED SERVICES"))
-        listOf(binding.apiKeyInput, binding.youtubeApiKeyInput, binding.jevApiKeyInput).forEach {
-            val form = it.parent as ViewGroup
-            (form.parent as ViewGroup).removeView(form)
-            extras.addView(AppGlass(context, form), gap())
-        }
-        extras.addView(section("DIAGNOSTICS"))
-        extras.card(caption("Includes your last command, planner actions and visible labels. Review before sharing."),
-            binding.diagnosticsButton, binding.versionLabel)
+        assistant.removeView(steps.last())
+        assistant.addView(steps.last(), 0)
+        assistant.addView(assistantExtras)
+        buildSettings(assistantExtras)
 
         buildCommands(pages[0].getChildAt(0) as LinearLayout)
         val icons = intArrayOf(R.drawable.ic_tab_commands, R.drawable.ic_tab_chat, R.drawable.ic_tab_settings)
@@ -163,13 +183,167 @@ class SizAppShell(
             bottomMargin = px(12)
         })
         context.onBackPressedDispatcher.addCallback(context, chatBack)
+        context.onBackPressedDispatcher.addCallback(context, settingsBack)
         context.onBackPressedDispatcher.addCallback(context, setupBack)
+        dock.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> moveIndicator(false) }
         context.lifecycle.addObserver(chat)
         if (!prefs.getBoolean("setupComplete", false)) showSetup(savedState?.getInt("setupStep") ?: 0)
         else {
             displaySettings()
             select(savedState?.getInt("selectedTab")?.takeIf { it in pages.indices } ?: 0)
         }
+    }
+
+    private fun field(label: String, value: String) = android.widget.EditText(context).apply {
+        contentDescription = label
+        hint = label
+        setText(value)
+        setSingleLine()
+        setTextColor(Color.WHITE)
+        setHintTextColor(0xFFBABACB.toInt())
+        textSize = 16f
+        inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        background = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.bg_input)
+        setPadding(px(16), px(12), px(16), px(12))
+    }
+
+    private fun LinearLayout.wakeSettings() {
+        val phrase = field("Wake phrase", prefs.getString(WakePhrase.KEY, WakePhrase.DEFAULT).orEmpty())
+        val status = caption("Use one to three English words. Try a distinctive phrase like “Hey Nova”.")
+        val save = BeamButton(context).apply {
+            text = "Save wake phrase"
+            setOnClickListener {
+                val name = runCatching { WakePhrase.normalize(phrase.text.toString()) }.getOrElse {
+                    phrase.error = it.message
+                    return@setOnClickListener
+                }
+                prefs.edit().putString(WakePhrase.KEY, name).apply()
+                phrase.setText(name)
+                status.text = "Hands-free wake phrase saved · $name"
+                wakeChanged()
+            }
+        }
+        card(caption("Wake phrase"), phrase, status, save)
+    }
+
+    private fun LinearLayout.modelSettings() {
+        val address = field("Local server URL", prefs.getString("localUrl", "http://127.0.0.1:11434").orEmpty())
+        val model = field("Model name", prefs.getString("localModel", "").orEmpty())
+        val status = caption("")
+        val cloud = BeamButton(context).apply { text = "Switch to cloud" }
+        fun refresh() {
+            val local = prefs.getBoolean("localMode", false)
+            status.text = if (local) "Active · ${prefs.getString("localModel", "")} on ${prefs.getString("localUrl", "")}" else "Cloud profile active"
+            cloud.visibility = if (local) View.VISIBLE else View.GONE
+        }
+        cloud.setOnClickListener {
+            prefs.edit().putBoolean("localMode", false).apply()
+            refresh()
+        }
+        val save = BeamButton(context).apply {
+            text = "Use local model"
+            setOnClickListener {
+                val url = runCatching { ModelEndpoint.localUrl(address.text.toString()) }.getOrElse {
+                    address.error = "Enter localhost or a private IP, optionally followed by /v1."
+                    return@setOnClickListener
+                }
+                val name = model.text.toString().trim()
+                if (name.isBlank()) {
+                    model.error = "Enter the model loaded on your server."
+                    return@setOnClickListener
+                }
+                prefs.edit().putString("localUrl", url).putString("localModel", name).putBoolean("localMode", true).apply()
+                refresh()
+            }
+        }
+        refresh()
+        addView(section("LOCAL MODEL"))
+        card(status, caption("Use an OpenAI-compatible server such as Ollama or llama.cpp. Enter the phone’s loopback or a private LAN IP and port."),
+            address, model, caption("Your server receives prompts and planner screen text. HTTP is unencrypted. Use a trusted network. Automatic web search is off in local mode."), save, cloud)
+        addView(section("CLOUD SERVICES"))
+    }
+
+    private fun buildSettings(assistant: LinearLayout) {
+        Branch.entries.forEach { item ->
+            val labels = column().apply {
+                addView(caption(item.label).apply {
+                    setTextColor(Color.WHITE)
+                    textSize = 17f
+                    setTypeface(typeface, Typeface.BOLD)
+                })
+                addView(caption(item.description).apply { setPadding(0, px(4), 0, 0) })
+            }
+            val row = LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(px(18), px(16), px(18), px(16))
+                addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(ImageView(context).apply {
+                    setImageResource(R.drawable.ic_back_circle_arrow)
+                    rotation = 180f
+                })
+            }
+            menu.addView(AppGlass(context, row).apply {
+                isFocusable = true
+                setOnClickListener { openBranch(item) }
+            }, gap())
+        }
+        menu.addView(caption("Made by Vinayak Raj").apply {
+            gravity = Gravity.CENTER
+            setPadding(0, px(14), 0, px(12))
+        })
+        sections.getValue(Branch.APP).card(preference("Glass UI", "Use translucent panels and refracted edges.",
+            GlassPrefs.enabled(context)) {
+            GlassPrefs.setEnabled(context, it)
+            updateGlass(root)
+        })
+        assistant.addView(section("MUSIC"))
+        assistant.addView(AppGlass(context, defaultPlayerRow()), gap().apply { height = px(76) })
+        assistant.addView(section("DIAGNOSTICS"))
+        assistant.card(caption("Includes your last command, planner actions and visible labels. Review before sharing."),
+            binding.diagnosticsButton)
+        val api = sections.getValue(Branch.API)
+        api.modelSettings()
+        val feedback = caption("").apply {
+            visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        api.addView(feedback)
+        binding.statusText.doAfterTextChanged {
+            if (branch == Branch.API && selectedTab == SETTINGS) {
+                feedback.text = it?.toString()
+                feedback.visibility = View.VISIBLE
+                android.widget.Toast.makeText(context, feedback.text, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+        listOf(binding.apiKeyInput, binding.youtubeApiKeyInput, binding.jevApiKeyInput).forEach {
+            val form = it.parent as ViewGroup
+            (form.parent as ViewGroup).removeView(form)
+            api.addView(AppGlass(context, form), gap())
+        }
+        sections.getValue(Branch.CHAT).card(
+            preference("Show timestamps", "Show the time below each message.", prefs.getBoolean("chatTimes", true)) {
+                prefs.edit().putBoolean("chatTimes", it).apply()
+                chat.reloadAppearance()
+            },
+            preference("Larger text", "Increase the text size in conversations.", prefs.getBoolean("chatLarge", false)) {
+                prefs.edit().putBoolean("chatLarge", it).apply()
+                chat.reloadAppearance()
+            },
+        )
+        sections.getValue(Branch.CREDITS).apply {
+            card(title("Siz"), caption("Made by Vinayak Raj"), binding.versionLabel, caption("MIT License"))
+            card(caption("Thinking Orbs · Jakub Antalik"), caption("Liquid Glass · QWEA0"), caption("Keyword spotting · sherpa-onnx"))
+        }
+    }
+
+    private fun openBranch(item: Branch?) {
+        context.currentFocus?.clearFocus()
+        androidx.core.view.WindowCompat.getInsetsController(context.window, root)
+            .hide(androidx.core.view.WindowInsetsCompat.Type.ime())
+        branch = item
+        displaySettings()
+        settingsPage.scrollTo(0, 0)
+        settings.enterPage(if (item == null) -1 else 1)
     }
 
     fun setKeyboardVisible(visible: Boolean) {
@@ -202,16 +376,18 @@ class SizAppShell(
     private fun displaySettings() {
         val setup = step >= 0
         setupBack.isEnabled = setup
-        heading.text = "Settings"
+        assistantExtras.visibility = if (setup) View.GONE else View.VISIBLE
+        heading.text = branch?.label ?: "Settings"
+        up.visibility = if (!setup && branch != null) View.VISIBLE else View.GONE
+        menu.visibility = if (!setup && branch == null) View.VISIBLE else View.GONE
+        settingsBack.isEnabled = !setup && selectedTab == SETTINGS && branch != null
+        sections.forEach { (key, page) ->
+            page.visibility = if (key == (if (setup) Branch.SIZ else branch)) View.VISIBLE else View.GONE
+        }
         listOf(next, stepTitle, skip).forEach { it.visibility = if (setup) View.VISIBLE else View.GONE }
         if (step == steps.lastIndex) skip.visibility = View.GONE
         navGlass.visibility = if (setup) View.GONE else View.VISIBLE
-        extras.visibility = navGlass.visibility
         steps.forEachIndexed { i, view -> view.visibility = if (!setup || i == step) View.VISIBLE else View.GONE }
-        if (!setup) {
-            settings.removeView(steps.last())
-            settings.addView(steps.last(), 2)
-        }
     }
 
     private fun gap(): LinearLayout.LayoutParams =
@@ -268,11 +444,10 @@ class SizAppShell(
         }
     }
 
-    private fun glassSwitch(
+    private fun preference(
         title: String,
         explanation: String,
         checked: Boolean,
-        supported: Boolean = true,
         onToggle: (Boolean) -> Unit,
     ) = column().apply {
         addView(LinearLayout(context).apply {
@@ -282,16 +457,14 @@ class SizAppShell(
                 setTextColor(Color.WHITE)
                 textSize = 16f
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(Switch(context).apply {
+            addView(SwitchCompat(context).apply {
                 contentDescription = title
-                isEnabled = supported
-                isChecked = supported && checked
+                isChecked = checked
                 setOnCheckedChangeListener { _, enabled -> onToggle(enabled) }
             })
         })
-        val description = if (supported) explanation else "Not available on this device - $explanation"
         addView(TextView(context).apply {
-            text = description
+            text = explanation
             textSize = 13f
             setTextColor(0xFFB9B6C4.toInt())
         })
@@ -345,10 +518,25 @@ class SizAppShell(
         }
     }
 
+    private fun moveIndicator(animated: Boolean) {
+        val tab = tabFrames[selectedTab]
+        if (tab.width == 0) return
+        indicator.animate().cancel()
+        val target = tab.left.toFloat() - indicator.left
+        if (animated && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            indicator.animate().translationX(target).setDuration(260)
+                .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        } else indicator.translationX = target
+    }
+
     private fun select(index: Int) {
         if (selectedTab == CHAT && index != CHAT) chat.hideKeyboard()
+        val direction = index.compareTo(selectedTab)
         selectedTab = index
+        settingsBack.isEnabled = step < 0 && index == SETTINGS && branch != null
+        moveIndicator(direction != 0)
         pages.forEachIndexed { i, view -> view.visibility = if (i == index) View.VISIBLE else View.GONE }
+        if (direction != 0) pages[index].enterPage(direction)
         if (index == CHAT) chat.refresh()
         if (index == SETTINGS) {
             defaultPlayerSubtitle.text = MusicPrefs.defaultPlayer(context)?.label ?: MusicPrefs.ASK_EVERY_TIME
@@ -357,18 +545,13 @@ class SizAppShell(
         tabFrames.forEachIndexed { i, frame ->
             val active = i == index
             frame.isSelected = active
-            frame.background = if (active) {
-                GradientDrawable().apply {
-                    setColor(0x24FFFFFF)
-                    cornerRadius = px(26).toFloat()
-                }
-            } else null
             tabIcons[i].imageTintList = ColorStateList.valueOf(if (active) TAB_ICON_ACTIVE else TAB_ICON_IDLE)
             frame.contentDescription = tabs[i] + " tab"
         }
     }
 
     fun saveState(outState: Bundle) {
+        outState.putString("settingsBranch", branch?.name)
         outState.putInt("setupStep", step)
         outState.putInt("selectedTab", selectedTab)
         chat.saveState(outState)

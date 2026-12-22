@@ -30,24 +30,16 @@
             android:layout_width="210dp"
             android:layout_height="210dp"
             android:layout_marginTop="2dp" />
-        <com.seekit.siz.BeamButton
+        <com.seekit.siz.PermissionSwitch
             android:id="@+id/overlayButton"
             android:layout_width="match_parent"
-            android:layout_height="50dp"
-            android:layout_marginTop="12dp"
-            android:background="@drawable/bg_button_secondary"
-            android:text="Allow overlay"
-            android:textAllCaps="false"
-            android:textColor="#111115" />
-        <com.seekit.siz.BeamButton
+            android:layout_height="wrap_content"
+            android:text="Display over other apps" />
+        <com.seekit.siz.PermissionSwitch
             android:id="@+id/accessibilityButton"
             android:layout_width="match_parent"
-            android:layout_height="50dp"
-            android:layout_marginTop="12dp"
-            android:background="@drawable/bg_button_secondary"
-            android:text="Enable screen controls"
-            android:textAllCaps="false"
-            android:textColor="#111115" />
+            android:layout_height="wrap_content"
+            android:text="Screen controls" />
         <TextView
             android:id="@+id/activationDescription"
             android:layout_width="match_parent"
@@ -94,15 +86,11 @@
             android:text="Turn off Siz"
             android:textAllCaps="false"
             android:textColor="#111115" />
-        <com.seekit.siz.BeamButton
+        <com.seekit.siz.PermissionSwitch
             android:id="@+id/batteryButton"
             android:layout_width="match_parent"
-            android:layout_height="50dp"
-            android:layout_marginTop="13dp"
-            android:background="@drawable/bg_button_secondary"
-            android:text="Review battery optimization"
-            android:textAllCaps="false"
-            android:textColor="#111115" />
+            android:layout_height="wrap_content"
+            android:text="Unrestricted battery use" />
         <com.seekit.siz.BeamButton
             android:id="@+id/diagnosticsButton"
             android:layout_width="match_parent"
@@ -184,7 +172,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="5dp"
                 android:lineSpacingExtra="2dp"
-                android:text="Resolves the top video ID before opening YouTube. The bundled key survives reinstalls; this field can override it."
+                android:text="Use a YouTube Data API key for direct playback. Without one, Siz opens search results."
                 android:textColor="#DBD9E9"
                 android:textSize="12sp" />
             <EditText
@@ -288,7 +276,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="52dp"
                 android:layout_marginTop="11dp"
-                android:text="Enable DeepSeek agent"
+                android:text="Save cloud profile"
                 android:textAllCaps="false"
                 android:textColor="#111115"
                 android:textStyle="bold" />

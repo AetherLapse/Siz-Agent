@@ -29,7 +29,7 @@ internal class YouTubeClient(private val context: Context) {
     fun isConfigured(): Boolean = apiKey().isNotBlank()
 
     fun resolveFirstVideo(query: String): Result<YouTubeVideo> = runCatching {
-        val cleanQuery = query.trim()
+        val cleanQuery = query.trim().replace(Regex("\\s+"), " ")
         require(cleanQuery.isNotBlank()) { "YouTube search query is empty" }
         cached(cleanQuery)?.let { return@runCatching it }
         val key = apiKey()
@@ -39,10 +39,9 @@ internal class YouTubeClient(private val context: Context) {
         val parameters = linkedMapOf(
             "part" to "snippet",
             "type" to "video",
-            "maxResults" to "1",
+            "maxResults" to "5",
             "order" to "relevance",
             "safeSearch" to "moderate",
-            "videoEmbeddable" to "true",
             "fields" to "items(id/videoId,snippet/title)",
             "q" to cleanQuery,
             "key" to key,
@@ -80,7 +79,7 @@ internal class YouTubeClient(private val context: Context) {
 
     @Synchronized
     private fun cached(query: String): YouTubeVideo? {
-        val key = query.lowercase(Locale.ROOT)
+        val key = "v2:${Locale.getDefault().toLanguageTag()}:${query.lowercase(Locale.ROOT)}"
         cache[key]?.let { entry ->
             if (System.currentTimeMillis() - entry.storedAt <= CACHE_TTL_MS) return entry.video
             cache.remove(key)
@@ -103,7 +102,7 @@ internal class YouTubeClient(private val context: Context) {
 
     @Synchronized
     private fun store(query: String, video: YouTubeVideo) {
-        val key = query.lowercase(Locale.ROOT)
+        val key = "v2:${Locale.getDefault().toLanguageTag()}:${query.lowercase(Locale.ROOT)}"
         val storedAt = System.currentTimeMillis()
         cache[key] = CachedVideo(video, storedAt)
         val json = JSONObject()
@@ -143,19 +142,26 @@ internal class YouTubeClient(private val context: Context) {
         const val PREF_KEY = "youtubeApiKey"
         private const val PREFS_NAME = "siz"
         private const val SEARCH_ENDPOINT = "https://www.googleapis.com/youtube/v3/search"
-        private const val CONNECT_TIMEOUT_MS = 6_000
-        private const val READ_TIMEOUT_MS = 8_000
+        private const val CONNECT_TIMEOUT_MS = 3_000
+        private const val READ_TIMEOUT_MS = 4_000
         private const val CACHE_SIZE = 32
         private const val CACHE_TTL_MS = 6 * 60 * 60_000L
-        private val VIDEO_ID = Regex("[A-Za-z0-9_-]{6,20}")
+        private val VIDEO_ID = YouTubeSearch.videoId
 
         internal fun parseSearchResponse(response: String, fallbackTitle: String): YouTubeVideo {
-            val item = JSONObject(response).optJSONArray("items")?.optJSONObject(0)
-                ?: error("YouTube returned no playable video")
-            val videoId = item.optJSONObject("id")?.optString("videoId").orEmpty()
-            require(VIDEO_ID.matches(videoId)) { "YouTube returned an invalid video ID" }
-            val title = item.optJSONObject("snippet")?.optString("title").orEmpty().ifBlank { fallbackTitle }
-            return YouTubeVideo(videoId, title)
+            val items = JSONObject(response).optJSONArray("items")
+            check(items != null && items.length() > 0) { "YouTube returned no playable video" }
+            val videos = (0 until items.length()).mapNotNull { index ->
+                val item = items.optJSONObject(index) ?: return@mapNotNull null
+                val id = item.optJSONObject("id")?.optString("videoId").orEmpty()
+                if (!VIDEO_ID.matches(id)) return@mapNotNull null
+                val title = YouTubeSearch.title(item.optJSONObject("snippet")?.optString("title").orEmpty())
+                YouTubeVideo(id, title)
+            }
+            val best = requireNotNull(videos.maxByOrNull { YouTubeSearch.rank(fallbackTitle, it.title) }) {
+                "YouTube returned an invalid video ID"
+            }
+            return best.copy(title = best.title.ifBlank { fallbackTitle })
         }
     }
 }

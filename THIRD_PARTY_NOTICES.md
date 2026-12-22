@@ -49,3 +49,11 @@ Siz bundles the int8 encoder and joiner plus fp32 decoder from
 
 The complete Apache License 2.0 text is included at
 `licenses/Apache-2.0.txt`.
+
+## Google ML Kit
+
+The preview uses the bundled Latin text recognition model from
+`com.google.mlkit:text-recognition:16.0.1` for on-device OCR.
+
+- Library information: https://developers.google.com/ml-kit/vision/text-recognition/v2/android
+- Terms: https://developers.google.com/ml-kit/terms

@@ -83,7 +83,7 @@ class VoiceAccessibilityService : AccessibilityService() {
     }
 
     /** Returns a small in-memory JPEG; secure windows and locked screens are refused by Android. */
-    fun captureScreen(callback: (Result<ByteArray>) -> Unit) {
+    fun captureScreen(local: Boolean = false, callback: (Result<ByteArray>) -> Unit) {
         if (Build.VERSION.SDK_INT < 30) {
             callback(Result.failure(UnsupportedOperationException("Screen images require Android 11 or later.")))
             return
@@ -95,13 +95,13 @@ class VoiceAccessibilityService : AccessibilityService() {
                     try {
                         val bitmap = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
                             ?: error("Cannot read the captured screen")
-                        val factor = minOf(1f, 1280f / maxOf(bitmap.width, bitmap.height))
+                        val factor = minOf(1f, (if (local) 2400f else 1280f) / maxOf(bitmap.width, bitmap.height))
                         val scaled = if (factor < 1f) Bitmap.createScaledBitmap(bitmap,
                             (bitmap.width * factor).toInt().coerceAtLeast(1),
                             (bitmap.height * factor).toInt().coerceAtLeast(1), true) else bitmap
                         try { ByteArrayOutputStream().use { stream ->
-                            scaled.compress(Bitmap.CompressFormat.JPEG, 68, stream)
-                            stream.toByteArray().also { require(it.size <= 1_200_000) { "Screen image exceeds upload limit" } }
+                            scaled.compress(Bitmap.CompressFormat.JPEG, if (local) 94 else 68, stream)
+                            stream.toByteArray().also { require(local || it.size <= 1_200_000) { "Screen image exceeds upload limit" } }
                         } } finally { if (scaled !== bitmap) scaled.recycle(); bitmap.recycle() }
                     } finally { buffer.close() }
                 }

@@ -79,30 +79,13 @@ data class PlannerDecision(
 }
 
 class PlannerClient(private val context: Context) {
-    private val prefs = context.getSharedPreferences("siz", Context.MODE_PRIVATE)
-
-    private fun endpoint(): String = prefs.getString("endpoint", "").orEmpty().trim()
-        .ifBlank { BundledConfig.plannerEndpoint(context) }
-
-    private fun model(): String = prefs.getString("model", "").orEmpty().trim()
-        .ifBlank { BundledConfig.plannerModel(context) }
-
-    private fun apiKey(): String = prefs.getString("apiKey", "").orEmpty().trim()
-        .ifBlank { BundledConfig.deepSeekApiKey(context) }
-
-    fun isConfigured(): Boolean {
-        val endpoint = endpoint()
-        val model = model()
-        val apiKey = apiKey()
-        return endpoint.isNotBlank() && model.isNotBlank() &&
-            (!endpoint.contains("api.deepseek.com") || apiKey.isNotBlank())
-    }
+    private val settings = ModelSettings(context)
+    fun isConfigured() = settings.configured()
+    val local get() = settings.local
 
     fun next(goal: String, screen: String, history: List<String>, context: String = ""): Result<PlannerDecision> = runCatching {
-        val endpoint = endpoint()
-        val apiKey = apiKey()
-        val model = model()
-        require(endpoint.startsWith("https://")) { "Use an HTTPS AI endpoint" }
+        val profile = settings.current()
+        val (endpoint, model, apiKey) = profile
 
         val userState = buildString {
             if (context.isNotBlank()) {
@@ -125,12 +108,13 @@ class PlannerClient(private val context: Context) {
             .put("messages", JSONArray()
                 .put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
                 .put(JSONObject().put("role", "user").put("content", userState)))
-        if (endpoint.contains("api.deepseek.com")) {
+        if (profile.deepSeek) {
             body.put("thinking", JSONObject().put("type", "disabled"))
         }
 
         val connection = URL(endpoint).openConnection() as HttpURLConnection
         try {
+            connection.instanceFollowRedirects = false
             connection.requestMethod = "POST"
             connection.connectTimeout = 10_000
             connection.readTimeout = 30_000
@@ -155,27 +139,26 @@ class PlannerClient(private val context: Context) {
      * world (a price, a spec, the news) rather than asking Siz to do something on the phone.
      */
     fun answer(question: String, sources: String, context: String = ""): Result<String> = runCatching {
-        val endpoint = endpoint()
-        val apiKey = apiKey()
-        val model = model()
-        require(endpoint.startsWith("https://")) { "Use an HTTPS AI endpoint" }
+        val profile = settings.current()
+        val (endpoint, model, apiKey) = profile
 
         val body = JSONObject()
             .put("model", model)
             .put("stream", false)
             .put("temperature", 0.2)
             .put("messages", JSONArray()
-                .put(JSONObject().put("role", "system").put("content", ANSWER_PROMPT))
+                .put(JSONObject().put("role", "system").put("content", if (profile.local) LOCAL_PROMPT else ANSWER_PROMPT))
                 .put(JSONObject().put("role", "user").put("content", buildString {
                     if (context.isNotBlank()) append("CONVERSATION SO FAR:\n").append(context).append("\n\n")
                     append("QUESTION: ").append(question).append("\n\nSOURCES:\n").append(sources)
                 })))
-        if (endpoint.contains("api.deepseek.com")) {
+        if (profile.deepSeek) {
             body.put("thinking", JSONObject().put("type", "disabled"))
         }
 
         val connection = URL(endpoint).openConnection() as HttpURLConnection
         try {
+            connection.instanceFollowRedirects = false
             connection.requestMethod = "POST"
             connection.connectTimeout = 10_000
             connection.readTimeout = 25_000
@@ -250,6 +233,7 @@ class PlannerClient(private val context: Context) {
             - Do not claim success merely because an action was attempted.
         """.trimIndent()
 
+        private const val LOCAL_PROMPT = "You are Siz. Answer concisely using the conversation and your knowledge. You have no live web access. State uncertainty and never claim to have performed a phone action."
         private val ANSWER_PROMPT = """
             You answer questions for Siz, an Android voice assistant. You are given the user's question and web
             search sources. Answer in at most 45 words, in plain sentences, no Markdown, no bullet lists.

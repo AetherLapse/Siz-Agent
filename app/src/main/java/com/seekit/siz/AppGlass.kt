@@ -9,6 +9,11 @@ import com.example.liquidglass.LiquidGlassView
 /** Measure the content first so the lens always gets exact bounds, even after expansion. */
 internal class AppGlass(context: Context, content: View, radius: Int = 22, isDock: Boolean = false) : FrameLayout(context) {
     private val density = resources.displayMetrics.density
+    private val solid = android.graphics.drawable.GradientDrawable().apply {
+        cornerRadius = radius * density
+        setColor(0xFF202024.toInt())
+        setStroke(density.toInt(), 0x22FFFFFF)
+    }
     private val lens = LiquidGlassView(context).apply {
         material = GlassMaterial.CLEAR
         cornerRadius = radius * density
@@ -17,7 +22,11 @@ internal class AppGlass(context: Context, content: View, radius: Int = 22, isDoc
         enableShadow = false
         blurAmount = if (isDock) 5f else 3f
         enableAdaptiveTint = false
-        enableDynamicBackground = true
+        // LiquidGlass uses its rounded-box SDF shader on Android 13+, displacement maps below it.
+        useShaderPipeline = android.os.Build.VERSION.SDK_INT >= 33
+        bevelWidth = minOf(radius.toFloat(), 18f) * density
+        refractionHeight = 16f * density
+        enableBackdropBlur = true
         enablePressEffect = false
         enableEdgeHighlight = true
         enableSensorHighlight = false
@@ -38,14 +47,17 @@ internal class AppGlass(context: Context, content: View, radius: Int = 22, isDoc
     }
 
     fun updateEffects() {
-        lens.enableBackdropBlur = GlassPrefs.liveBlurEnabled(context)
-        lens.refractionHeight = if (GlassPrefs.sdfEnabled(context)) 14 * density else 0f
+        val enabled = GlassPrefs.enabled(context)
+        lens.enableDynamicBackground = enabled
+        lens.visibility = if (enabled) VISIBLE else GONE
+        background = if (enabled) null else solid
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val content = getChildAt(1)
         content.measure(widthMeasureSpec, heightMeasureSpec)
         setMeasuredDimension(content.measuredWidth, content.measuredHeight)
+        if (lens.visibility == GONE) return
         lens.measure(
             MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY),

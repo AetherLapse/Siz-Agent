@@ -46,6 +46,7 @@ internal class ChatPage(
     private val onThreadChanged: (Boolean) -> Unit,
 ) : FrameLayout(activity), DefaultLifecycleObserver {
     private val appContext = context.applicationContext
+    private val appearance = context.getSharedPreferences("siz", 0)
     private val store = ChatStore(appContext)
     private val planner = PlannerClient(appContext)
     private val relativeTimeFormatter = RelativeDateTimeFormatter.getInstance()
@@ -150,6 +151,10 @@ internal class ChatPage(
         refresh()
     }
 
+    fun reloadAppearance() {
+        displayedToday = null
+    }
+
     fun refresh() {
         val id = threadId
         if (id == null) refreshList() else refreshThread(id)
@@ -170,6 +175,7 @@ internal class ChatPage(
     private fun showCurrentPane() {
         listPane.visibility = if (hasOpenThread) GONE else VISIBLE
         threadPane.visibility = if (hasOpenThread) VISIBLE else GONE
+        if (hasOpenThread) threadPane.enterPage(1) else listPane.enterPage(-1)
         onThreadChanged(hasOpenThread)
     }
 
@@ -225,16 +231,12 @@ internal class ChatPage(
 
     private fun buildThread() = column().apply {
         val bar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        bar.addView(label("‹ Chats", 15f, ACCENT).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPaddingRelative(dp(6), 0, dp(18), 0)
-            isFocusable = true
-            setOnClickListener { showList() }
-        }, LinearLayout.LayoutParams(WRAP_CONTENT, dp(48)))
+        bar.addView(backCircle(context, "Back to chats", ::showList),
+            LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(12) })
         titleView.setTextSize(16f)
         titleView.setPaddingRelative(0, 0, dp(14), 0)
         bar.addView(titleView, weightedWidth())
-        addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(12) })
         addView(AppGlass(context, scroll), weightedHeight())
         addView(status, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
@@ -273,7 +275,7 @@ internal class ChatPage(
         val main = ContextCompat.getMainExecutor(appContext)
         io.execute {
             val answer = runCatching {
-                val sources = if (query != null) {
+                val sources = if (!planner.local && query != null) {
                     WebSearchClient.sourcesBlock(WebSearchClient.search(query))
                 } else "(no results)"
                 planner.answer(question, sources, history).getOrThrow()
@@ -367,13 +369,14 @@ internal class ChatPage(
             error -> 0x44B53650
             else -> 0x1FFFFFFF
         }
-        stack.addView(label(message.text, 15f, if (error) 0xFFFFD6D6.toInt() else TITLE).apply {
+        val size = if (appearance.getBoolean("chatLarge", false)) 18f else 15f
+        stack.addView(label(message.text, size, if (error) 0xFFFFD6D6.toInt() else TITLE).apply {
             setLineSpacing(dp(3).toFloat(), 1f)
             background = rounded(bubbleColor, 20).apply { setStroke(dp(1), 0x33FFFFFF) }
             val vertical = dp(if (error) 8 else 11)
             setPadding(dp(14), vertical, dp(14), vertical)
         })
-        stack.addView(label(time, 10f, TIMESTAMP).apply {
+        if (appearance.getBoolean("chatTimes", true)) stack.addView(label(time, 10f, TIMESTAMP).apply {
             setPadding(dp(4), dp(3), dp(4), 0)
         })
         row.addView(stack, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))

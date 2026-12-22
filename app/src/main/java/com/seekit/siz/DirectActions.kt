@@ -154,6 +154,8 @@ object DirectCommandParser {
                 return DirectAction.PlayMedia(match.groupValues[1].trim(), match.groupValues[2].ifBlank { null })
             }
         if (lower == "open battery saver") return DirectAction.OpenSettings("battery")
+        Regex("""^(?:youtube|search youtube for|find on youtube)\s+(.+)$""", RegexOption.IGNORE_CASE)
+            .matchEntire(text)?.let { return DirectAction.Search(it.groupValues[1], "youtube") }
         AudioCommandParser.parse(text)?.let { return DirectAction.Audio(it) }
         // Route natural audio commands locally before the Jev classifier can
         // mistake them for a request to open Android Quick Settings.
@@ -265,7 +267,7 @@ class IntentActionRouter(private val context: Context) {
         private set
 
     internal fun playYouTubeVideo(video: YouTubeVideo): DirectActionResult {
-        if (!Regex("[A-Za-z0-9_-]{6,20}").matches(video.videoId)) {
+        if (!YouTubeSearch.videoId.matches(video.videoId)) {
             return DirectActionResult.Unsupported("YouTube returned an invalid video ID")
         }
         val watchUrl = Uri.parse("https://www.youtube.com/watch?v=${Uri.encode(video.videoId)}")
@@ -274,7 +276,6 @@ class IntentActionRouter(private val context: Context) {
             true,
             "com.google.android.youtube",
             Intent(Intent.ACTION_VIEW, watchUrl).setPackage("com.google.android.youtube"),
-            Intent(Intent.ACTION_VIEW, watchUrl),
         )
     }
 
@@ -566,6 +567,15 @@ class IntentActionRouter(private val context: Context) {
         AudioManager.RINGER_MODE_VIBRATE -> "vibrate"
         AudioManager.RINGER_MODE_SILENT -> "silent"
         else -> "unknown"
+    }
+
+    internal fun openInstallPage(name: String, pkg: String?): DirectActionResult {
+        if (pkg == null) return playStoreSearch(name)
+        return firstLaunch(
+            "Review $name in Google Play", false, "com.android.vending",
+            Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")).setPackage("com.android.vending"),
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg")),
+        )
     }
 
     private fun playStoreSearch(query: String): DirectActionResult = firstLaunch(

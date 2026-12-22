@@ -8,25 +8,14 @@ import java.net.URL
 import android.util.Base64
 
 class AiClient(private val context: Context) {
-    private val prefs = context.getSharedPreferences("siz", Context.MODE_PRIVATE)
+    private val settings = ModelSettings(context)
+    fun isConfigured() = settings.configured()
+    val local get() = settings.local
 
-    private fun endpoint(): String = prefs.getString("endpoint", "").orEmpty().trim()
-        .ifBlank { BundledConfig.plannerEndpoint(context) }
-
-    private fun model(): String = prefs.getString("model", "").orEmpty().trim()
-        .ifBlank { BundledConfig.plannerModel(context) }
-
-    private fun apiKey(): String = prefs.getString("apiKey", "").orEmpty().trim()
-        .ifBlank { BundledConfig.deepSeekApiKey(context) }
-
-    fun isConfigured(): Boolean = endpoint().isNotBlank() && model().isNotBlank() &&
-        (!endpoint().contains("api.deepseek.com") || apiKey().isNotBlank())
-
-    fun ask(question: String): Result<String> = runCatching {
-        val endpoint = endpoint()
-        val apiKey = apiKey()
-        val model = model()
-        require(endpoint.startsWith("https://")) { "Use an HTTPS AI endpoint" }
+    fun ask(question: String, localOnly: Boolean = false): Result<String> = runCatching {
+        val profile = settings.current()
+        require(!localOnly || profile.local) { "Local model settings changed. Try again." }
+        val (endpoint, model, apiKey) = profile
         val body = JSONObject()
             .put("model", model)
             .put("stream", false)
@@ -37,11 +26,12 @@ class AiClient(private val context: Context) {
                 .put(JSONObject()
                     .put("role", "user")
                     .put("content", question)))
-        if (endpoint.contains("api.deepseek.com")) {
+        if (profile.deepSeek) {
             body.put("thinking", JSONObject().put("type", "disabled"))
         }
         val connection = URL(endpoint).openConnection() as HttpURLConnection
         try {
+            connection.instanceFollowRedirects = false
             connection.requestMethod = "POST"
             connection.connectTimeout = 10_000
             connection.readTimeout = 30_000
@@ -63,10 +53,10 @@ class AiClient(private val context: Context) {
     /** Uses the existing DeepSeek credentials, with an explicit image-capable model. */
     fun askVision(question: String, jpeg: ByteArray): Result<String> = runCatching {
         require(jpeg.isNotEmpty() && jpeg.size <= 1_200_000) { "Image size is unsupported" }
-        val key = apiKey()
-        require(key.isNotBlank()) { "Add a DeepSeek key in Settings to understand images." }
-        val url = if (endpoint().contains("api.deepseek.com")) endpoint() else "https://api.deepseek.com/chat/completions"
-        require(url.startsWith("https://api.deepseek.com/")) { "Vision requires the official DeepSeek endpoint." }
+        val profile = settings.current()
+        require(profile.deepSeek && profile.key.isNotBlank()) { "Image analysis requires the official DeepSeek endpoint and a key." }
+        val key = profile.key
+        val url = profile.url
         val model = BundledConfig.visionModel(context).ifBlank { "deepseek-flash" }
         val body = JSONObject().put("model", model).put("stream", false)
             .put("messages", JSONArray().put(JSONObject().put("role", "system")
@@ -77,6 +67,7 @@ class AiClient(private val context: Context) {
                         "data:image/jpeg;base64," + Base64.encodeToString(jpeg, Base64.NO_WRAP)))))))
         val connection = URL(url).openConnection() as HttpURLConnection
         try {
+            connection.instanceFollowRedirects = false
             connection.requestMethod = "POST"
             connection.connectTimeout = 10_000
             connection.readTimeout = 45_000

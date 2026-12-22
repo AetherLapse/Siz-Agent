@@ -126,14 +126,21 @@ If she can see it on screen, she can usually operate it. That is the part a fixe
    commands and the floating pill. Choose hands-free “Sis” or select Siz as Android’s digital
    assistant. Enable optional permissions only for features you want to use.
 4. Tap **Start Siz** and finish setup. If you skip setup, you can review permissions and
-   start or stop the service from **Settings → Assistant**.
+   start or stop the service from **Settings → Siz Settings → Assistant**.
 5. **Commands** opens by default. Browse examples there or open **Chat** for questions.
-   In **Settings → Connected services**, configure the DeepSeek key, endpoint and model for
+   In **Settings → API/LLM Settings**, configure the DeepSeek key, endpoint and model for
    planning and answers. The YouTube key is in the same section.
 
 > Siz is a **beta**. Expect rough edges; the [issues page](https://github.com/AetherLapse/Siz-Agent/issues)
 > is the right place to report one. **More builds are on the way** — this repo is under active
 > development.
+
+## Personalize Siz
+
+- **Settings → App Settings → Glass UI** switches between refracted glass and solid panels.
+- **Settings → Siz Settings** groups activation, permissions, music and diagnostics. Permission
+  switches reflect Android’s current grants. Tap a switch to request access or manage it in Android.
+- **Settings → Chat Settings** lets you enlarge messages and hide timestamps.
 
 ## Listening suggestions and media
 
@@ -142,28 +149,41 @@ typing dismisses them. Tapping a suggestion uses the voice command handler. Sugg
 are generated locally. Siz keeps up to 64 recognized command categories with the hour
 and app package, and excludes personal habits from lock-screen suggestions.
 
-Choose a player in **Settings → Music → Default player**. Naming a player overrides the
+Choose a player in **Settings → Siz Settings → Music → Default player**. Naming a player overrides the
 default. **Ask every time** keeps automatic provider selection. Try “play Raabta on Spotify”
 or “what’s playing?”. Android notification access lets Siz read active media sessions.
 Players decide whether to support background search, artwork, track timing and transport
 controls. If a search only opens an app, tap the result there.
 
+## New features in the preview
+
+- **Custom wake phrase** — Under **Siz Settings → Activation**, save one to three English words.
+  Try “Hey Nova”. The offline English keyword model listens for the new phrase in hands-free mode.
+  Save “Sis” to reset. Android still handles speech recognition after activation.
+- **Local OCR** — Say “read my screen” or “extract text from this image” and confirm.
+  Android 11+ and screen controls are required. The bundled Latin-script recognizer processes
+  the screenshot on the phone. Raw OCR output is shown in the overlay and excluded from chat history.
+  Apps that block screenshots cannot be read this way.
+- **Install by voice** — “Install Telegram” opens the Google Play listing for review.
+  Unrecognized names open search results. Check the publisher and tap Install yourself.
+- **YouTube** — “YouTube kittens” opens search. “Play kittens on YouTube” uses your
+  Data API key to rank up to five results in one request. Direct YouTube video links skip lookup.
+- **Local model** — In **API/LLM Settings**, enter an OpenAI-compatible server address and
+  the exact loaded model name. For example, use `http://127.0.0.1:11434` for Ollama on the
+  phone, or `http://192.168.1.20:8080` for a llama.cpp server on your LAN. Siz adds
+  `/v1/chat/completions`. Tap **Use local model**. The server must already be running and
+  reachable without authentication. Siz does not bundle LLM weights. Use a trusted network
+  because HTTP is unencrypted. The cloud API key stays separate. Switch back explicitly to
+  use cloud inference. Automatic web search is disabled while local mode is active.
+  Summaries and translation in local mode send extracted text to that server after confirmation.
+
 ## Working on (WIP)
 
-These are the things being built right now — not promises, not shipped:
-
-- **Multi-step chains** — "open Messages, message hi to … then open Proton VPN and connect"
-- **Persistent memory** across sessions
-- **Local OCR** for screen reading instead of uploading an image
-- **Local speech recognition** for the command vocabulary (sherpa-onnx)
-- **Faster planner loop** — one plan, executed locally, verified event-driven
-- **Install by voice** and **YouTube quick-search** through the Data API
-- **Local LLM connection** — point Siz at a model running on your LAN (Ollama / llama.cpp) or
-  on-device instead of a cloud endpoint; today the endpoint must be HTTPS, so a local server is
-  not supported yet
-- **Voice output** — spoken replies with **multiple voices to choose from**. Coming soon 🎙️
-- **Liquid Glass UI** — **already in the app** (nav bar, chat cards, settings). Refinements and
-  more glass surfaces are WIP
+- Multi-step chains and event-driven planner verification
+- Persistent memory across sessions
+- Local speech recognition for commands
+- Voice output with selectable voices
+- Liquid Glass refinements and device testing
 
 ## How it works
 
@@ -183,8 +203,8 @@ These are the things being built right now — not promises, not shipped:
 - Kotlin, single module, `minSdk 26` / `targetSdk 35`.
 - `AppGlass` sizes each in-app `LiquidGlassView` to its content. The overlay uses flat panels
   so it never has to sample the screen.
-- The wake-word model and all direct actions run on-device. The planner and web answers are
-  cloud calls, and are the only traffic that leaves the phone.
+- The wake-word model runs on-device. The planner and chat use your selected endpoint.
+  External apps, YouTube search and Android speech recognition may use their own networks.
 - Architecture, interface states and testing notes: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## Privacy
@@ -192,15 +212,15 @@ These are the things being built right now — not promises, not shipped:
 Siz is local-first, and the split is simple:
 
 - **Stays on your phone:** the "Sis" wake word (sherpa-onnx, on-device, no audio
-  leaves the device while idle), all 137 local commands (torch, volume, alarms,
+  leaves the device while idle), local device commands (torch, volume, alarms,
   calls, media, timers...), on-device maths, and your settings and saved keys.
 - **Leaves only when you ask for something that needs it:**
   - Multi-step / screen-driving requests go to the planner endpoint **you**
-    configure with **your own API key** (DeepSeek today). Siz has no server in
+    configure in **API/LLM Settings**. Siz has no server in
     between and no subscription; the request goes from your phone to your provider.
-  - Factual questions use keyless web search (DuckDuckGo).
+  - In cloud mode, factual questions can use keyless web search (DuckDuckGo).
   - Screen summarise/translate runs only with your confirmation.
-- **No analytics, no trackers, no Siz account.** There is nothing to sign up for.
+- **No Siz account is required.** OCR uses Google ML Kit’s bundled text recognition library.
 - **Permissions are opt-in per feature.** Microphone and overlay for voice and
   the pill; accessibility only if you want screen reading/planner actions;
   notification access only for media/now-playing. Skip what you don't want.
@@ -215,7 +235,7 @@ export JAVA_HOME=/path/to/jdk-21
 ./gradlew assembleDebug testDebugUnitTest
 ```
 
-The debug APK lands in `app/build/outputs/apk/debug/app-debug.apk`. 195 unit tests cover answer
+The debug APK lands in `app/build/outputs/apk/debug/app-debug.apk`. 209 unit tests cover answer
 formatting, command parsing, glass maths, playback verification and preference gates.
 
 ## Contributing

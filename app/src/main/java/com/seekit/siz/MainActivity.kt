@@ -23,6 +23,7 @@ import androidx.core.view.updatePadding
 import com.seekit.siz.databinding.ActivityMainBinding
 
 class MainActivity : AppCompatActivity() {
+    private val wakeName get() = getSharedPreferences("siz", MODE_PRIVATE).getString(WakePhrase.KEY, WakePhrase.DEFAULT)
     private lateinit var binding: ActivityMainBinding
     private lateinit var shell: SizAppShell
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -33,7 +34,7 @@ class MainActivity : AppCompatActivity() {
     private fun granted(permission: String) =
         ContextCompat.checkSelfPermission(this, permission) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
-    private fun runtimeAccess(label: String, description: String, vararg names: String, essential: Boolean = false): BeamButton {
+    private fun runtimeAccess(label: String, description: String, vararg names: String, essential: Boolean = false): PermissionSwitch {
         val prefs = getSharedPreferences("siz", MODE_PRIVATE)
         fun missing() = names.filterNot(::granted)
         fun prompt() = PermissionPrompt.decide(
@@ -49,11 +50,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         permissionUpdates.add {
-            button.text = when (prompt()) {
-                PermissionPrompt.GRANTED -> "✓ $label"
-                PermissionPrompt.SETTINGS -> "$label in Settings"
-                PermissionPrompt.REQUEST -> label
-            }
+            button.isChecked = prompt() == PermissionPrompt.GRANTED
         }
         return button
     }
@@ -67,8 +64,8 @@ class MainActivity : AppCompatActivity() {
         }
         binding = ActivityMainBinding.inflate(layoutInflater)
         binding.versionLabel.text = "v${packageManager.getPackageInfo(packageName, 0).versionName}"
-        shell = SizAppShell(this, binding, savedInstanceState)
-        val microphone = runtimeAccess("Microphone", "Listen for “Sis” and hear your voice commands.",
+        shell = SizAppShell(this, binding, savedInstanceState, ::updateSetupUi)
+        val microphone = runtimeAccess("Microphone", "Listen for your wake phrase and hear your voice commands.",
             Manifest.permission.RECORD_AUDIO, essential = true)
         if (Build.VERSION.SDK_INT >= 33) {
             runtimeAccess("Service notifications", "Show the listening status in your notification shade. Optional.",
@@ -86,8 +83,8 @@ class MainActivity : AppCompatActivity() {
         }
         permissionUpdates.add {
             val access = packageName in NotificationManagerCompat.getEnabledListenerPackages(this)
-            notifications.text = if (access) "✓ Notification access" else "Notification access"
-            device.text = if (Settings.System.canWrite(this)) "✓ Device settings" else "Device settings"
+            notifications.isChecked = access
+            device.isChecked = Settings.System.canWrite(this)
         }
         setContentView(shell.root)
         ViewCompat.setOnApplyWindowInsetsListener(shell.root) { _, insets ->
@@ -173,7 +170,7 @@ class MainActivity : AppCompatActivity() {
             }
             startForegroundService(Intent(this, SizVoiceService::class.java))
             if (ActivationMode.usesWakeWord(this)) {
-                binding.statusText.text = "Silent wake word is active. Say “Sis”."
+                binding.statusText.text = "Silent wake word is active. Say “$wakeName”."
                 binding.heroOrb.setState(VoiceOrbView.State.LISTENING)
             } else {
                 val active = VoiceInteractionService.isActiveService(
@@ -194,6 +191,11 @@ class MainActivity : AppCompatActivity() {
             binding.heroOrb.setState(VoiceOrbView.State.BREATHING)
         }
         binding.saveButton.setOnClickListener {
+            val endpoint = binding.endpointInput.text.toString().trim()
+            if (runCatching { ModelEndpoint.cloudUrl(endpoint) }.isFailure) {
+                binding.endpointInput.error = "Enter an HTTPS endpoint. For LAN servers use Local model."
+                return@setOnClickListener
+            }
             prefs.edit()
                 .putString("endpoint", binding.endpointInput.text.toString().trim())
                 .putString("model", binding.modelInput.text.toString().trim())
@@ -253,22 +255,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateSetupUi() {
         permissionUpdates.forEach { it() }
-        binding.overlayButton.text = if (Settings.canDrawOverlays(this)) {
-            "✓ Overlay allowed"
-        } else {
-            "Allow overlay"
-        }
-        binding.accessibilityButton.text = if (isAccessibilityEnabled()) {
-            "✓ Screen controls enabled"
-        } else {
-            "Enable screen controls"
-        }
-        val power = getSystemService(PowerManager::class.java)
-        binding.batteryButton.text = if (power.isIgnoringBatteryOptimizations(packageName)) {
-            "✓ Battery access unrestricted"
-        } else {
-            "Review battery optimization"
-        }
+        binding.overlayButton.isChecked = Settings.canDrawOverlays(this)
+        binding.accessibilityButton.isChecked = isAccessibilityEnabled()
+        binding.batteryButton.isChecked = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
 
         val systemMode = ActivationMode.current(this) == ActivationMode.SYSTEM_ASSISTANT
         val systemAssistantActive = runCatching {
@@ -282,11 +271,11 @@ class MainActivity : AppCompatActivity() {
             systemMode -> "Select Siz as system assistant"
             else -> "Use system assistant"
         }
-        binding.wakeWordButton.text = if (systemMode) "Use “Sis” wake word instead" else "“Sis” wake word · selected"
+        binding.wakeWordButton.text = if (systemMode) "Use “$wakeName” wake word instead" else "“$wakeName” wake word · selected"
         binding.activationDescription.text = if (systemMode) {
             "No microphone while idle. Select Siz as the default assistant and invoke it with the phone’s assistant gesture."
         } else {
-            "Hands-free “Sis” detection stays available, but Android shows its microphone privacy indicator while idle."
+            "Hands-free “$wakeName” detection stays available, but Android shows its microphone privacy indicator while idle."
         }
     }
 
