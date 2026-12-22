@@ -338,7 +338,8 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         recognizer?.cancel()
         listening = false
         updateState(VoiceOrbView.State.BREATHING, "Thinking")
-        overlay?.showProgress("Understanding “${text.take(70)}”")
+        overlay?.setCommand(utterance)
+        overlay?.showProgress("Understanding")
         if (VoiceRequests.readScreen(text)) {
             readScreenLocally()
             return
@@ -355,6 +356,24 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                 showSessionResponse("Nothing is playing right now.")
                 finishCommandSession()
             }
+            return
+        }
+        WeatherRequest.parseSetCity(text)?.let { city ->
+            WeatherPrefs.setManualCity(this, city)
+            showSessionResponse("Weather city set to $city. Say “weather today” any time.", "SIZ · WEATHER", Role.ACTION)
+            finishCommandSession()
+            return
+        }
+        WeatherRequest.parse(text)?.let { request ->
+            executeWeather(request)
+            return
+        }
+        CalendarReadRequest.parse(text)?.let { range ->
+            executeCalendarRead(range)
+            return
+        }
+        SongSuggestionRequest.parse(text)?.let { request ->
+            executeSongSuggestions(request)
             return
         }
         ExtensionCommandParser.parse(text)?.let { command ->
@@ -416,6 +435,151 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                     if (planner.isConfigured()) startAgentPlan(text)
                     else executePlan(listOf(CommandParser.parse(text)))
                 })
+            }
+        }
+    }
+
+    private fun showListCard(card: SizListCard, role: Role = Role.ANSWER) {
+        recordEvent(role, card.summary())
+        overlay?.showListCard(card, ::handleCardAction)
+        showOnLockscreen(card.summary(), "SIZ · ${card.title.uppercase()}")
+        finishCommandSession()
+    }
+
+    private fun handleCardAction(row: SizListRow) {
+        when (val action = row.action) {
+            is SizRowAction.Play -> {
+                val suffix = action.app?.let { " on $it" }.orEmpty()
+                processCommand("play ${action.query}$suffix")
+            }
+            is SizRowAction.OpenCalendarEvent -> {
+                val view = Intent(Intent.ACTION_VIEW)
+                    .setData(android.content.ContentUris.withAppendedId(
+                        android.provider.CalendarContract.Events.CONTENT_URI, action.eventId))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { startActivity(view) }.onFailure {
+                    runCatching {
+                        startActivity(Intent(Intent.ACTION_VIEW,
+                            Uri.parse("content://com.android.calendar/time/${action.beginMs}"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                }
+            }
+            is SizRowAction.OpenUrl -> runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(action.url))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            SizRowAction.OpenAppSettings -> runCatching {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:$packageName")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            SizRowAction.None -> Unit
+        }
+    }
+
+    private fun executeWeather(request: WeatherRequest) {
+        val token = epoch.current()
+        updateState(VoiceOrbView.State.CONNECTING, "Checking weather")
+        overlay?.showProgress("Checking the weather", append = true)
+        executor.execute {
+            val outcome = runCatching {
+                val place = when {
+                    request.city != null -> WeatherClient.fetchPlace(request.city)
+                        ?: error("I couldn't find a place called ${request.city}.")
+                    else -> CoarseLocation.lastKnown(this)?.let { (lat, lon) ->
+                        WeatherPlace("your area", lat, lon)
+                    } ?: WeatherPrefs.manualCity(this).takeIf { it.isNotBlank() }?.let { city ->
+                        WeatherClient.fetchPlace(city) ?: error("I couldn't find your saved city, $city.")
+                    }
+                }
+                place?.let { WeatherClient.fetchReport(it, request.dayOffset).toCard() }
+            }
+            main.post {
+                if (!awake || !epoch.accepts(token)) return@post
+                outcome.fold(
+                    onSuccess = { card ->
+                        if (card != null) {
+                            diagnostics.record("Weather card shown (Open-Meteo)")
+                            showListCard(card)
+                        } else {
+                            showListCard(SizListCard(
+                                title = "Weather",
+                                headline = "Weather needs a place. Allow coarse location, " +
+                                    "save a city in Siz Settings, or ask for a city.",
+                                rows = listOf(
+                                    SizListRow("weather-location", "Allow coarse location",
+                                        "Optional · only used when you ask for weather",
+                                        "Settings", SizRowAction.OpenAppSettings),
+                                    SizListRow("weather-city", "Or say “weather in Delhi”",
+                                        "Or “set my weather city to Delhi” to save one"),
+                                ),
+                                footer = "Open-Meteo · keyless forecast",
+                            ))
+                        }
+                    },
+                    onFailure = { fail(it.message ?: "I couldn't get the weather right now.") },
+                )
+            }
+        }
+    }
+
+    private fun executeCalendarRead(range: CalendarRange) {
+        if (!CalendarReader.granted(this)) {
+            showListCard(SizListCard(
+                title = "Calendar · ${range.label}",
+                headline = "Calendar reading is off. Allow it in Siz Settings and ask again — " +
+                    "Siz only reads, and only when you ask.",
+                rows = listOf(SizListRow("calendar-permission", "Allow calendar access",
+                    "Optional · read-only", "Settings", SizRowAction.OpenAppSettings)),
+            ))
+            return
+        }
+        val token = epoch.current()
+        overlay?.showProgress("Checking your calendar", append = true)
+        executor.execute {
+            val outcome = runCatching { CalendarReader.read(this, range) }
+            main.post {
+                if (!awake || !epoch.accepts(token)) return@post
+                outcome.fold(
+                    onSuccess = { events ->
+                        diagnostics.record("Calendar read: ${events.size} event(s), ${range.label}")
+                        showListCard(CalendarCards.card(range, events, java.time.ZoneId.systemDefault()))
+                    },
+                    onFailure = { fail("I couldn't read your calendar right now.") },
+                )
+            }
+        }
+    }
+
+    private fun executeSongSuggestions(request: SongSuggestionRequest) {
+        if (!ai.isConfigured()) {
+            showListCard(SizListCard(
+                title = "Song suggestions",
+                headline = "Suggestions come from your configured model, and none is set up yet. " +
+                    "Add one in Settings → API/LLM Settings, then ask again.",
+                rows = listOf(SizListRow("songs-model", "Open Siz settings",
+                    "API/LLM Settings", "Settings", SizRowAction.OpenAppSettings)),
+            ))
+            return
+        }
+        val token = epoch.current()
+        updateState(VoiceOrbView.State.CONNECTING, "Finding songs")
+        overlay?.showProgress("Asking your model for songs", append = true)
+        executor.execute {
+            val outcome = ai.ask(SongSuggestions.prompt(request.topic))
+                .map { SongSuggestions.parse(it) }
+            main.post {
+                if (!awake || !epoch.accepts(token)) return@post
+                outcome.fold(
+                    onSuccess = { songs ->
+                        if (songs.isEmpty()) fail("Your model didn't return a usable song list. Try asking again.")
+                        else {
+                            diagnostics.record("Song suggestions: ${songs.size} row(s) from model")
+                            showListCard(SongSuggestions.card(request.topic, songs))
+                        }
+                    },
+                    onFailure = { fail("I couldn't get song suggestions right now.") },
+                )
             }
         }
     }

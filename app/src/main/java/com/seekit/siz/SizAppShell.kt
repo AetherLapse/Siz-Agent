@@ -296,6 +296,19 @@ class SizAppShell(
             GlassPrefs.setEnabled(context, it)
             updateGlass(root)
         })
+        // Manual weather-city fallback for users who skip the location permission.
+        val weatherCity = field("Weather city", prefs.getString(WeatherPrefs.CITY_KEY, "").orEmpty())
+        val weatherStatus = caption("Used for \u201cweather today\u201d when coarse location is off or unavailable.")
+        val saveWeatherCity = BeamButton(context).apply {
+            text = "Save weather city"
+            setOnClickListener {
+                val city = weatherCity.text.toString().trim()
+                prefs.edit().putString(WeatherPrefs.CITY_KEY, city).apply()
+                weatherStatus.text = if (city.isBlank()) "Weather city cleared."
+                    else "Weather will use $city when location is unavailable."
+            }
+        }
+        sections.getValue(Branch.APP).card(caption("Weather city"), weatherCity, weatherStatus, saveWeatherCity)
         assistant.addView(section("MUSIC"))
         assistant.addView(AppGlass(context, defaultPlayerRow()), gap().apply { height = px(76) })
         assistant.addView(section("DIAGNOSTICS"))
