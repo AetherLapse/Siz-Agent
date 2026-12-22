@@ -45,4 +45,19 @@ class MediaVerificationTest {
         assertEquals(true, MediaVerification.AUDIO_GRACE_MS in 1_000L..4_000L)
         assertEquals(true, MediaVerification.AUDIO_POLL_MS < MediaVerification.AUDIO_GRACE_MS)
     }
+
+    @Test fun silentSearchLaunchTapsFirstResultOnce() {
+        // YouTube search intent landed on results with no audio: tap a result.
+        assertEquals(true, MediaVerification.shouldTapResult(
+            playing = false, triedResultTap = false, mayShowResults = true))
+        // Already tapped once: do not tap again, fall back to the opened card.
+        assertEquals(false, MediaVerification.shouldTapResult(
+            playing = false, triedResultTap = true, mayShowResults = true))
+        // Exact-video / media-control launches must not tap a related item.
+        assertEquals(false, MediaVerification.shouldTapResult(
+            playing = false, triedResultTap = false, mayShowResults = false))
+        // Audio already playing: nothing to tap.
+        assertEquals(false, MediaVerification.shouldTapResult(
+            playing = true, triedResultTap = false, mayShowResults = true))
+    }
 }

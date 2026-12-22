@@ -219,6 +219,11 @@ class PlannerClient(private val context: Context) {
             - Use done only when the current screen or a verified receipt shows the goal is achieved.
             - An intent marked "accepted; outcome unverified" only means Android delivered it. It is not proof that
               playback, navigation, messaging, or any other goal completed.
+            - Receipts are postconditions checked on screen. VERIFIED means that step worked: do not repeat it.
+              FAILED means it did not take effect: choose a different route or visible control. UNVERIFIED means
+              check the current screen before deciding. After VERIFIED type_text, submit once; after VERIFIED
+              submit, tap a result or finish, never tap search/send again for the same query. Never tap the
+              editable search/message field or its clear (✕) button to submit; that deletes the typed text.
             - Labels prefixed with [tap] are visible controls Siz can activate. Copy the useful label text into target.
             - When YouTube, YouTube Music, or Spotify search results are visible for a play request, tap the first
               relevant result matching the requested title. Do not issue play_media/search_app again on that screen.

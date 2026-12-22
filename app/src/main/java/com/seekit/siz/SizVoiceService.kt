@@ -902,6 +902,27 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         }
     }
 
+    /** Returns true when a media result was tapped / playback is visible and verification took over. */
+    private fun tryAdvanceMediaResult(run: AgentRun): Boolean {
+        val mediaGoal = DirectCommandParser.parse(run.goal) as? DirectAction.PlayMedia ?: return false
+        val service = VoiceAccessibilityService.instance ?: return false
+        if (service.hasFocusedEditableField()) return false
+        val action = service.advanceMediaResult(mediaGoal.query)
+        diagnostics.record("Planner media result advance for '${mediaGoal.query}': $action")
+        if (action == MediaResultAction.NO_SAFE_MATCH) return false
+        run.history += if (action == MediaResultAction.RESULT_ACTIVATED) {
+            "VERIFIED: tapped the first safe result for \"${mediaGoal.query}\"; checking playback"
+        } else {
+            "VERIFIED: playback controls already visible for \"${mediaGoal.query}\"; checking playback"
+        }
+        overlay?.showProgress("Opening the top result", append = true)
+        verifyPlayback(
+            DirectActionResult.MediaLaunch(mediaGoal.query, true, mediaGoal.app, mayShowResults = true),
+            triedResultTap = true,
+        )
+        return true
+    }
+
     private fun planNext(run: AgentRun, requestAttempt: Int = 0) {
         if (!awake) return
         val token = epoch.current()
@@ -909,6 +930,12 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             fail("I stopped after $MAX_PLANNER_TURNS planning turns so I wouldn’t get stuck")
             return
         }
+        // Play-media goals: if a previous step already reached a results list,
+        // tap the first safe matching result deterministically instead of
+        // spending a planner turn (which might tap "search" and clear the query).
+        // Guarded to after at least one action and not while still editing, so
+        // search suggestions are never tapped as if they were results.
+        if (requestAttempt == 0 && run.actionCount > 0 && tryAdvanceMediaResult(run)) return
         if (requestAttempt == 0) run.plannerTurns++
         val screen = VoiceAccessibilityService.instance?.screenSnapshot()
             ?: "Package: unknown\nVisible labels:\n(Accessibility service is unavailable)"
@@ -954,7 +981,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                     val named = AppIntentRegistry.find(mediaGoal.app)
                     val player = MusicPrefs.knownPlayer(foreground)?.label
                         ?: named?.takeIf { foreground in it.packageNames }?.displayName
-                    verifyPlayback(DirectActionResult.MediaLaunch(mediaGoal.query, player != null, player ?: mediaGoal.app))
+                    verifyPlayback(DirectActionResult.MediaLaunch(mediaGoal.query, player != null, player ?: mediaGoal.app, mayShowResults = true))
                     return
                 }
                 showSessionResponse(decision.message.ifBlank { "Done — the task is complete." }, "SIZ · COMPLETE", Role.ACTION)
@@ -1097,6 +1124,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         launch: DirectActionResult.MediaLaunch,
         controller: MediaController? = null,
         onMissing: (() -> Unit)? = null,
+        triedResultTap: Boolean = false,
     ) {
         val deadline = SystemClock.elapsedRealtime() + MediaVerification.AUDIO_GRACE_MS
         val token = epoch.current()
@@ -1119,6 +1147,29 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             val player = launch.player
             main.post {
                 if (!awake || !epoch.accepts(token)) return@post
+                // A search hand-off often lands on a results list with no audio.
+                // Tap the first safe matching result once, then re-poll audio,
+                // before asking the user to tap it themselves.
+                if (MediaVerification.shouldTapResult(playing, triedResultTap, launch.mayShowResults)) {
+                    val advance = VoiceAccessibilityService.instance?.advanceMediaResult(launch.query)
+                    diagnostics.record("Media result advance for '${launch.query}': $advance")
+                    when (advance) {
+                        MediaResultAction.PLAYBACK_VISIBLE -> {
+                            diagnostics.record("Playback verified by provider UI")
+                            showPlaying(active ?: controller, launch.query, player)
+                            return@post
+                        }
+                        MediaResultAction.RESULT_ACTIVATED -> {
+                            overlay?.showProgress("Opening the top result", append = true)
+                            verifyPlayback(
+                                launch.copy(launched = true), controller, onMissing,
+                                triedResultTap = true,
+                            )
+                            return@post
+                        }
+                        MediaResultAction.NO_SAFE_MATCH, null -> Unit // fall through to outcome below
+                    }
+                }
                 when (outcome) {
                     PlaybackOutcome.PLAYING -> {
                         diagnostics.record("Playback verified by session or system audio")
@@ -1176,8 +1227,9 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                 if (openApp(command.name)) {
                     overlay?.showProgress("Waiting for ${command.name}", append = true)
                     waitForScreenReady(beforeScreen, APP_LAUNCH_TIMEOUT_MS) {
-                        val outcome = if (currentScreenSnapshot() != beforeScreen) "screen changed" else "no visible change"
-                        run.history += "$description [accepted; $outcome]"
+                        val receipt = ActionReceipts.receipt(command, beforeScreen, currentScreenSnapshot())
+                        diagnostics.record("Receipt: $receipt")
+                        run.history += "$description [$receipt]"
                         planNext(run)
                     }
                 }
@@ -1190,12 +1242,23 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                 }
             }
             else -> executeScreenActionWithRetry(command, 0) { success ->
-                if (!success) fail("I couldn’t complete: ${decision.target.ifBlank { decision.action }}")
-                else {
+                if (!success) {
+                    // Give the planner the failure as a receipt and let it pick a
+                    // different route; loop guard + action cap bound the retries.
+                    val receipt = "FAILED: ${decision.action} \"${decision.target.take(80)}\" could not be completed on this screen; choose a different visible control or route, do not tap the editable field or its clear button"
+                    diagnostics.record("Receipt: $receipt")
+                    run.history += "$description [$receipt]"
+                    overlay?.showProgress("That didn’t work — trying another route", append = true)
+                    planNext(run)
+                } else {
                     updateState(VoiceOrbView.State.SOLVING, "Checking result")
                     waitForScreenReady(beforeScreen, ACTION_CHANGE_TIMEOUT_MS) {
-                        val outcome = if (currentScreenSnapshot() != beforeScreen) "screen changed" else "no visible change"
-                        run.history += "$description [accepted; $outcome]"
+                        val receipt = ActionReceipts.receipt(
+                            command, beforeScreen, currentScreenSnapshot(),
+                            VoiceAccessibilityService.instance?.focusedFieldText(),
+                        )
+                        diagnostics.record("Receipt: $receipt")
+                        run.history += "$description [$receipt]"
                         planNext(run)
                     }
                 }

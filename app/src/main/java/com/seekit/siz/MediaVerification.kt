@@ -30,6 +30,14 @@ object MediaVerification {
     fun verdict(uiEvidence: Boolean, audioActive: Boolean): Verdict =
         if (uiEvidence || audioActive) Verdict.PLAYING else Verdict.NOT_PLAYING
 
+    /**
+     * Whether a silent launch should tap the first safe result and re-poll.
+     * Only for search/results hand-offs ([mayShowResults]), never for exact
+     * video or media-control launches, and only once per command.
+     */
+    fun shouldTapResult(playing: Boolean, triedResultTap: Boolean, mayShowResults: Boolean): Boolean =
+        !playing && !triedResultTap && mayShowResults
+
     /** How long to listen for audio before giving up on a play command. */
     const val AUDIO_GRACE_MS = 2_500L
     const val AUDIO_POLL_MS = 250L
