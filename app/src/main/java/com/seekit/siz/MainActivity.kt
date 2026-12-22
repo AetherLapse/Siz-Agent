@@ -113,9 +113,6 @@ class MainActivity : AppCompatActivity() {
         binding.apiKeyInput.setText(
             prefs.getString("apiKey", "").orEmpty().ifBlank { BundledConfig.deepSeekApiKey(this) }
         )
-        binding.jevApiKeyInput.setText(
-            prefs.getString("jevApiKey", "").orEmpty().ifBlank { BundledConfig.jevApiKey(this) }
-        )
         binding.youtubeApiKeyInput.setText(
             prefs.getString(YouTubeClient.PREF_KEY, "").orEmpty().ifBlank { BundledConfig.youtubeApiKey(this) }
         )
@@ -202,26 +199,6 @@ class MainActivity : AppCompatActivity() {
                 .putString("apiKey", binding.apiKeyInput.text.toString().trim())
                 .apply()
             binding.statusText.text = "Planner and answer model saved locally."
-        }
-        binding.saveJevButton.setOnClickListener {
-            val key = binding.jevApiKeyInput.text.toString().trim()
-            prefs.edit().putString("jevApiKey", key).apply()
-            if (key.isBlank()) {
-                binding.statusText.text = "Enter a Jev API key first."
-            } else {
-                binding.statusText.text = "Testing Jev…"
-                binding.heroOrb.setState(VoiceOrbView.State.BREATHING)
-                Thread {
-                    val result = JevClient(this).route("Open WhatsApp")
-                    runOnUiThread {
-                        binding.statusText.text = result.fold(
-                            onSuccess = { "Jev connected: ${it.intent} (${(it.confidence * 100).toInt()}% confidence)" },
-                            onFailure = { "Jev test failed: ${it.message}" }
-                        )
-                        binding.heroOrb.setState(if (result.isSuccess) VoiceOrbView.State.SOLVING else VoiceOrbView.State.BREATHING)
-                    }
-                }.start()
-            }
         }
         binding.saveYoutubeButton.setOnClickListener {
             val key = binding.youtubeApiKeyInput.text.toString().trim()

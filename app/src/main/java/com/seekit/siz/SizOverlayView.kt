@@ -135,7 +135,11 @@ class SizOverlayView(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val available = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
-        pillPanel.layoutParams.width = available.coerceIn(0, dp(326f).toInt())
+        val pillDp = SizSettings.overlayPillWidthDp(
+            context.getSharedPreferences("siz", android.content.Context.MODE_PRIVATE)
+                .getInt(SizSettings.OVERLAY_PILL_SIZE, SizSettings.DEFAULT_OVERLAY_PILL_SIZE)
+        )
+        pillPanel.layoutParams.width = available.coerceIn(0, dp(pillDp.toFloat()).toInt())
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 

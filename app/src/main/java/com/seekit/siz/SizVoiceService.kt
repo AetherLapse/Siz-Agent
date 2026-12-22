@@ -22,6 +22,9 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -81,10 +84,31 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     private val preferences by lazy { getSharedPreferences("siz", MODE_PRIVATE) }
     private val wakeName get() = preferences.getString(WakePhrase.KEY, WakePhrase.DEFAULT) ?: WakePhrase.DEFAULT
     private val wakeChanges = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == SizSettings.SPEAK_ANSWERS && preferences.getBoolean(SizSettings.SPEAK_ANSWERS, false)) {
+            ensureTts()
+        }
+        if (key == SizSettings.SHOW_SUGGESTIONS && !preferences.getBoolean(SizSettings.SHOW_SUGGESTIONS, true)) {
+            main.post { cancelSuggestions() }
+        }
         if (key == WakePhrase.KEY && !awake && !paused && ActivationMode.usesWakeWord(this)) {
             updateState(VoiceOrbView.State.BREATHING, "Say “$wakeName”")
             updateNotification("Silent wake word · say “$wakeName”")
         }
+    }
+
+    private fun ensureTts() {
+        if (!::tts.isInitialized) tts = TextToSpeech(this, this)
+    }
+
+    private fun vibrateOnWake() {
+        if (!preferences.getBoolean(SizSettings.HAPTICS_ON_WAKE, false)) return
+        val vibrator = if (Build.VERSION.SDK_INT >= 31) {
+            getSystemService(VibratorManager::class.java)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(Vibrator::class.java)
+        }
+        vibrator?.vibrate(VibrationEffect.createOneShot(35, VibrationEffect.DEFAULT_AMPLITUDE))
     }
 
     override fun onCreate() {
@@ -92,9 +116,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         preferences.registerOnSharedPreferenceChangeListener(wakeChanges)
         createChannel()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        if (getSharedPreferences("siz", MODE_PRIVATE).getBoolean("speakAnswers", false)) {
-            tts = TextToSpeech(this, this)
-        }
+        if (preferences.getBoolean(SizSettings.SPEAK_ANSWERS, false)) ensureTts()
         startForeground(
             NOTIFICATION_ID,
             notification(
@@ -216,6 +238,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     private val suggestionWindow = SuggestionWindow()
     private var pendingSuggestions: Runnable? = null
     private fun suggest(token: Long) = Runnable {
+        if (!preferences.getBoolean(SizSettings.SHOW_SUGGESTIONS, true)) return@Runnable
         if (!suggestionWindow.accepts(token) || !awake || commandInProgress || !recognitionWanted) return@Runnable
         val choices = runCatching { suggestions.suggestions() }.getOrDefault(ListeningSuggestions.fallback)
         val submit: (String) -> Unit = { text ->
@@ -237,6 +260,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
 
     private fun beginSession() {
         if (destroyed || awake || paused || callActive) return
+        vibrateOnWake()
         suggestions.captureApp()
         sessionThreadId = chatStore.create().id
         reportedRecognitionErrors.clear()
@@ -905,8 +929,11 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     private fun planNext(run: AgentRun, requestAttempt: Int = 0) {
         if (!awake) return
         val token = epoch.current()
-        if (run.plannerTurns >= MAX_PLANNER_TURNS) {
-            fail("I stopped after $MAX_PLANNER_TURNS planning turns so I wouldn’t get stuck")
+        val maxTurns = SizSettings.plannerTurns(
+            preferences.getInt(SizSettings.PLANNER_MAX_TURNS, SizSettings.DEFAULT_PLANNER_TURNS)
+        )
+        if (run.plannerTurns >= maxTurns) {
+            fail("I stopped after $maxTurns planning turns so I wouldn’t get stuck")
             return
         }
         if (requestAttempt == 0) run.plannerTurns++
@@ -1358,7 +1385,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                 if (!awake || !epoch.accepts(token)) return@post
                 if (result.isSuccess) showSessionResponse(response)
                 else showSessionResponse(response, "SIZ · ERROR", Role.ERROR)
-                if (result.isSuccess && ttsReady && getSharedPreferences("siz", MODE_PRIVATE).getBoolean("speakAnswers", false)) {
+                if (result.isSuccess && ttsReady && preferences.getBoolean(SizSettings.SPEAK_ANSWERS, false)) {
                     speaking = true
                     afterSpeech = done
                     recognitionWanted = false
@@ -1413,7 +1440,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         if (overlayDismissed || overlay != null || !Settings.canDrawOverlays(this)) return
         val view = SizOverlayView(this, onSubmit = { processCommand(it) }, onFocusChanged = ::setOverlayFocusable,
             onToggle = ::togglePaused, onDismiss = ::dismissOverlay,
-            onSpeak = { text -> runCatching { tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, ANSWER_UTTERANCE) } })
+            onSpeak = { text -> runCatching { ensureTts(); tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, ANSWER_UTTERANCE) } })
         view.onTyping = ::cancelSuggestions
         view.onConfirmationCancelled = {
             if (awake) endSession("Confirmation cancelled.")
@@ -1648,7 +1675,6 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         private const val ACTION_STOP = "com.seekit.siz.action.STOP"
         const val ACTION_SYSTEM_ASSIST = "com.seekit.siz.action.SYSTEM_ASSIST"
         private const val MAX_AGENT_ACTIONS = 12
-        private const val MAX_PLANNER_TURNS = 20
         private const val MAX_INTERNAL_REPLANS = 2
         private const val MAX_PLANNER_REQUEST_RETRIES = 2
         private const val PLANNER_RETRY_BASE_MS = 450L
