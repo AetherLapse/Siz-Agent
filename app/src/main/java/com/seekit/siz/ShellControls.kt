@@ -2,26 +2,21 @@ package com.seekit.siz
 
 import android.animation.ValueAnimator
 import android.content.Context
-import android.graphics.Color
 import android.util.AttributeSet
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.widget.ImageView
-import androidx.appcompat.widget.SwitchCompat
 
 /** Android owns this state. Tapping requests access or opens system settings for revocation. */
 class PermissionSwitch @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) :
-    SwitchCompat(context, attrs) {
+    SizSwitch(context, attrs) {
     init {
         isSaveEnabled = false
-        setTextColor(Color.WHITE)
-        textSize = 16f
-        minimumHeight = (48 * resources.displayMetrics.density).toInt()
     }
 
     override fun toggle() = Unit
 
-    // SwitchCompat's drag path sets checked directly, bypassing toggle().
+    // The switch drag path sets checked directly, bypassing toggle().
     override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
         if (event.actionMasked == android.view.MotionEvent.ACTION_MOVE) return true
         return super.onTouchEvent(event)

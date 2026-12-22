@@ -7,7 +7,7 @@ import com.example.liquidglass.GlassMaterial
 import com.example.liquidglass.LiquidGlassView
 
 /** Measure the content first so the lens always gets exact bounds, even after expansion. */
-internal class AppGlass(context: Context, content: View, radius: Int = 22, isDock: Boolean = false) : FrameLayout(context) {
+internal class AppGlass(context: Context, content: View, radius: Int = 22, private val isDock: Boolean = false) : FrameLayout(context) {
     private val density = resources.displayMetrics.density
     private val solid = android.graphics.drawable.GradientDrawable().apply {
         cornerRadius = radius * density
@@ -53,6 +53,10 @@ internal class AppGlass(context: Context, content: View, radius: Int = 22, isDoc
 
     fun updateEffects() {
         val enabled = GlassPrefs.enabled(context)
+        val intensity = GlassPrefs.intensity(context)
+        lens.alpha = SizSettings.glassAlpha(intensity, isDock)
+        lens.blurAmount = SizSettings.glassBlur(intensity, isDock)
+        lens.glassTint = SizSettings.glassTint(intensity, isDock)
         lens.enableDynamicBackground = enabled
         lens.visibility = if (enabled) VISIBLE else GONE
         background = if (enabled) null else solid

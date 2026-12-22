@@ -72,6 +72,23 @@ object ChatThreads {
         return expanded.takeIf { it != question.trim() || AnswerIntent.looksFactual(it) }
     }
 
+    /** Plain-text export of whole threads, oldest message first within each thread. */
+    fun export(threads: List<Thread>, formatTime: (Long) -> String): String =
+        threads.joinToString("\n\n---\n\n") { thread ->
+            buildString {
+                appendLine(thread.title)
+                thread.messages.forEach { message ->
+                    val who = when (message.role) {
+                        Role.USER -> "You"
+                        Role.ANSWER -> "Siz"
+                        Role.ACTION -> "Action"
+                        Role.ERROR -> "Error"
+                    }
+                    appendLine("[${formatTime(message.at)}] $who: ${message.text}")
+                }
+            }.trimEnd()
+        }
+
     private val whitespace = Regex("""\s+""")
 
     private fun oneLine(text: String, limit: Int): String {

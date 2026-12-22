@@ -113,4 +113,22 @@ class ChatThreadsTest {
 
         assertEquals("what's Pixel 9's battery capacity?", ChatThreads.searchQuery(thread, "what's its battery capacity?", daysLater))
     }
+
+    @Test
+    fun exportFormatsThreadsWithRolesAndSeparators() {
+        val first = ChatThreads.create(1).copy(firstUserTitle = "First", messages = listOf(
+            Message(Role.USER, "hello", 10),
+            Message(Role.ANSWER, "hi there", 20),
+            Message(Role.ACTION, "Opened Settings", 30),
+        ))
+        val second = ChatThreads.create(2).copy(messages = listOf(
+            Message(Role.ERROR, "No speech detected", 40),
+        ))
+        assertEquals(
+            "First\n[t10] You: hello\n[t20] Siz: hi there\n[t30] Action: Opened Settings" +
+                "\n\n---\n\nNew chat\n[t40] Error: No speech detected",
+            ChatThreads.export(listOf(first, second)) { "t$it" },
+        )
+        assertEquals("", ChatThreads.export(emptyList()) { "t$it" })
+    }
 }
