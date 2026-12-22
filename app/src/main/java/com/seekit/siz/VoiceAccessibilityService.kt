@@ -170,6 +170,38 @@ class VoiceAccessibilityService : AccessibilityService() {
         return field.text?.toString()
     }
 
+    /** Click-to-focus the first editable field (e.g. WhatsApp compose box). */
+    fun focusEditableField(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val field = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+            ?: findFirst(root) { it.isEditable && it.isVisibleToUser } ?: return false
+        return field.performAction(AccessibilityNodeInfo.ACTION_CLICK) ||
+            field.performAction(AccessibilityNodeInfo.ACTION_FOCUS) ||
+            gestureAt(field, 70L)
+    }
+
+    /** ACTION_PASTE into the focused editable field; caller must read back. */
+    fun pasteIntoFocusedField(): Boolean {
+        if (!focusEditableField()) return false
+        val root = rootInActiveWindow ?: return false
+        val field = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+            ?: findFirst(root) { it.isEditable } ?: return false
+        return field.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+    }
+
+    /**
+     * Submit a search query with every safe route, in order: IME enter,
+     * exact suggestion row for the query, then exact Search/Go button.
+     * Never taps the editable field or its clear button. Caller verifies
+     * that a results page actually appeared.
+     */
+    fun submitSearch(query: String): Boolean {
+        if (submitFocusedField()) return true
+        val q = query.trim()
+        if (q.isNotBlank() && tapExactLabel(q) == 1) return true
+        return listOf("Search", "Go", "Search Google").any { tapExactLabel(it) == 1 }
+    }
+
     /**
      * Handles the common provider hand-off where a media intent opens a search
      * result list instead of beginning playback. Only a visible result whose

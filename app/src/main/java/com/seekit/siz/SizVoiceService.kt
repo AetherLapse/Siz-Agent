@@ -1217,6 +1217,12 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                     verifyPlayback(DirectActionResult.MediaLaunch(mediaGoal.query, player != null, player ?: mediaGoal.app, mayShowResults = true))
                     return
                 }
+                if (ChainVerification.unsupportedDoneClaim(decision.message, run.history)) {
+                    run.history += "Blocked unsupported done claim [no VERIFIED copy/paste/send receipt; do the step and verify read-back, or say honestly that it failed]"
+                    overlay?.showProgress("That step isn't verified yet — checking", append = true)
+                    planNext(run)
+                    return
+                }
                 showSessionResponse(decision.message.ifBlank { "Done — the task is complete." }, "SIZ · COMPLETE", Role.ACTION)
                 finishCommandSession()
             }
@@ -1251,6 +1257,15 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                 if ((decision.action == "tap" && decision.target.trim().lowercase(Locale.ROOT) in setOf("send", "send message")) ||
                     (decision.action == "submit" && screen.contains("com.whatsapp"))) {
                     run.history += "whatsapp_send FAILED [direct Send/submit blocked; use whatsapp_send stop-before-commit]"
+                    planNext(run); return
+                }
+                if (decision.action == "type_text" &&
+                    ChainVerification.hasUnverifiedYoutubeUrl(
+                        decision.target.ifBlank { decision.message }, run.artifacts["clipboard"],
+                    )
+                ) {
+                    run.history += "Blocked type_text with unverified YouTube link [invented slug links are forbidden; use youtube_search copy_link + verify_clipboard, then whatsapp_send \$clipboard]"
+                    overlay?.showProgress("That link isn't verified — copying the real one", append = true)
                     planNext(run); return
                 }
                 val directAction = decision.toDirectAction()
@@ -1319,7 +1334,21 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             "verify_clipboard" -> {
                 val clip = readClipboard()
                 val expected = decision.target
-                if (clip != null && (expected.isBlank() || clip.contains(expected, true))) {
+                // YouTube links must be real video URLs, never query slugs
+                // like https://youtu.be/paper-rings. Bind only the verified URL.
+                val youtubeUrl = ChainVerification.verifiedYoutubeUrl(clip)
+                val wantsYoutube = expected.contains("youtube", true) || expected.contains("youtu", true) ||
+                    (clip != null && ChainVerification.containsYoutubeUrl(clip))
+                if (wantsYoutube) {
+                    if (youtubeUrl != null) {
+                        run.artifacts["clipboard"] = youtubeUrl
+                        chainReceipt(run, decision.action, true, "clipboard read-back is a verified YouTube video URL; \$clipboard bound")
+                    } else {
+                        run.artifacts.remove("clipboard")
+                        chainReceipt(run, decision.action, false,
+                            "clipboard is not a verified YouTube video URL (slug/invented link rejected); retry copy via Share, never paste unverified")
+                    }
+                } else if (clip != null && (expected.isBlank() || clip.contains(expected, true))) {
                     run.artifacts["clipboard"] = clip
                     chainReceipt(run, decision.action, true, "clipboard contains expected text; \$clipboard bound")
                 } else chainReceipt(run, decision.action, false,
@@ -1345,34 +1374,49 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                     "mode=play outcome=$outcome")
                 return@waitForScreenReady
             }
-            if (!svc.tapResultOverflow(decision.target)) {
-                chainReceipt(run, "youtube_search", false, "result overflow (three dots) not found for query"); return@waitForScreenReady
+            attemptYoutubeCopy(run, decision, attempt = 0)
+        }
+    }
+
+    private fun attemptYoutubeCopy(run: AgentRun, decision: PlannerDecision, attempt: Int) {
+        val svc = VoiceAccessibilityService.instance
+        if (svc == null) { chainReceipt(run, "youtube_search", false, "accessibility unavailable"); return }
+        if (!svc.tapResultOverflow(decision.target)) {
+            chainReceipt(run, "youtube_search", false, "result overflow (three dots) not found for query"); return
+        }
+        val menuScreen = currentScreenSnapshot()
+        waitForScreenReady(menuScreen, ACTION_CHANGE_TIMEOUT_MS) {
+            // Menu may expose Copy link directly, else Share -> Copy link.
+            if (svc.tapExactLabel("Copy link") == 1) { finishYoutubeCopy(run, decision, attempt); return@waitForScreenReady }
+            if (svc.tapExactLabel("Share") != 1) {
+                chainReceipt(run, "youtube_search", false, "Share/Copy link not found in result menu"); return@waitForScreenReady
             }
-            val menuScreen = currentScreenSnapshot()
-            waitForScreenReady(menuScreen, ACTION_CHANGE_TIMEOUT_MS) {
-                // Menu may expose Copy link directly, else Share -> Copy link.
-                if (svc.tapExactLabel("Copy link") == 1) { finishYoutubeCopy(run, decision); return@waitForScreenReady }
-                if (svc.tapExactLabel("Share") != 1) {
-                    chainReceipt(run, "youtube_search", false, "Share/Copy link not found in result menu"); return@waitForScreenReady
-                }
-                val shareScreen = currentScreenSnapshot()
-                waitForScreenReady(shareScreen, ACTION_CHANGE_TIMEOUT_MS) {
-                    if (svc.tapExactLabel("Copy link") == 1 || svc.tapExactLabel("Copy") == 1) finishYoutubeCopy(run, decision)
-                    else chainReceipt(run, "youtube_search", false, "Copy link not found in share sheet")
-                }
+            val shareScreen = currentScreenSnapshot()
+            waitForScreenReady(shareScreen, ACTION_CHANGE_TIMEOUT_MS) {
+                if (svc.tapExactLabel("Copy link") == 1 || svc.tapExactLabel("Copy") == 1) finishYoutubeCopy(run, decision, attempt)
+                else chainReceipt(run, "youtube_search", false, "Copy link not found in share sheet")
             }
         }
     }
 
-    private fun finishYoutubeCopy(run: AgentRun, decision: PlannerDecision) {
+    private fun finishYoutubeCopy(run: AgentRun, decision: PlannerDecision, attempt: Int) {
         main.postDelayed({
             val clip = readClipboard()
-            val isYoutube = clip != null && (clip.contains("youtube.com/watch", true) || clip.contains("youtu.be/", true))
-            if (isYoutube) {
-                run.artifacts["clipboard"] = clip!!
-                chainReceipt(run, "youtube_search", true, "mode=copy_link clipboard read-back is a YouTube URL; \$clipboard bound")
-            } else chainReceipt(run, "youtube_search", false,
-                "copy tapped but clipboard read-back was not a YouTube URL (focus restriction possible); verify_clipboard/retry")
+            val url = ChainVerification.verifiedYoutubeUrl(clip, decision.target)
+            if (url != null) {
+                run.artifacts["clipboard"] = url
+                chainReceipt(run, "youtube_search", true, "mode=copy_link clipboard read-back is a verified YouTube video URL; \$clipboard bound")
+            } else if (attempt < 1) {
+                // Slug/invented or unreadable clipboard: retry once via
+                // Share -> Copy link. Never bind or paste the unverified text.
+                run.artifacts.remove("clipboard")
+                run.history += "youtube_search copy attempt ${attempt + 1} rejected unverified clipboard; retrying via Share"
+                attemptYoutubeCopy(run, decision, attempt + 1)
+            } else {
+                run.artifacts.remove("clipboard")
+                chainReceipt(run, "youtube_search", false,
+                    "copy tapped but clipboard read-back was not a verified YouTube video URL (slug link rejected); nothing bound, never paste unverified")
+            }
         }, 700L)
     }
 
@@ -1420,10 +1464,36 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             if (clip.isNullOrBlank()) { chainReceipt(run, "whatsapp_send", false, "\$clipboard unbound"); return }
             text = text.replace("\$clipboard", clip)
         }
-        val svc = VoiceAccessibilityService.instance
-        if (svc == null || !svc.execute(VoiceCommand.TypeText(text))) {
-            chainReceipt(run, "whatsapp_send", false, "could not fill message box; nothing sent"); return
+        // Never paste an invented/unverified YouTube link.
+        if (ChainVerification.hasUnverifiedYoutubeUrl(text, run.artifacts["clipboard"])) {
+            chainReceipt(run, "whatsapp_send", false,
+                "refusing to paste unverified YouTube link; copy via Share and verify_clipboard first"); return
         }
+        val svc = VoiceAccessibilityService.instance
+        if (svc == null) {
+            chainReceipt(run, "whatsapp_send", false, "accessibility unavailable; nothing pasted or sent"); return
+        }
+        // Fill, then READ THE COMPOSE FIELD BACK. TypeText returning true is
+        // not proof the link is in the box (Raabta chain claimed pasted
+        // while the field was empty). Retry paste, then type, verifying each.
+        svc.focusEditableField()
+        var pasted = svc.execute(VoiceCommand.TypeText(text)) &&
+            ChainVerification.pasteVerified(svc.focusedFieldText(), text)
+        if (!pasted && readClipboard() == text) {
+            pasted = svc.pasteIntoFocusedField() &&
+                ChainVerification.pasteVerified(svc.focusedFieldText(), text)
+        }
+        if (!pasted) {
+            svc.focusEditableField()
+            pasted = svc.execute(VoiceCommand.TypeText(text)) &&
+                ChainVerification.pasteVerified(svc.focusedFieldText(), text)
+        }
+        if (!pasted) {
+            chainReceipt(run, "whatsapp_send", false,
+                "paste NOT verified: WhatsApp message box does not contain the text after type/paste retries; nothing pasted, nothing sent")
+            return
+        }
+        run.history += "paste VERIFIED [WhatsApp message box read back contains exact text for $contact]"
         // STOP-BEFORE-COMMIT: exact recipient + exact draft, user must confirm.
         confirmExtension("Send to $contact on WhatsApp: “$text”?") {
             val before = currentScreenSnapshot()
@@ -1616,6 +1686,49 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         is DirectAction.PlayStoreSearch -> "play_store:${action.query.lowercase(Locale.ROOT)}"
     }
 
+    private fun isSearchContext(screen: String, goal: String, decision: PlannerDecision): Boolean {
+        if (screen.contains("com.whatsapp")) return false
+        val pkgSearch = screen.contains("googlequicksearchbox") ||
+            screen.contains("com.android.chrome") ||
+            screen.contains("com.google.android.apps.search")
+        val text = (goal + " " + decision.reason + " " + decision.status).lowercase(Locale.ROOT)
+        val goalSearch = listOf("google search", "search on google", "search google", "search for", "google it")
+            .any { text.contains(it) }
+        return pkgSearch || goalSearch
+    }
+
+    /**
+     * Typed query must actually be submitted (IME enter / exact suggestion /
+     * Search button) and a results page verified before planning continues.
+     * Typing alone is never a completed search.
+     */
+    private fun submitSearchAndVerify(run: AgentRun, query: String, attempt: Int = 0) {
+        val svc = VoiceAccessibilityService.instance
+        if (svc == null || query.isBlank()) {
+            run.history += "search_submit FAILED [no accessibility service or blank query; results not verified]"
+            planNext(run); return
+        }
+        val before = currentScreenSnapshot()
+        val submitted = svc.submitSearch(query)
+        waitForScreenReady(before, ACTION_CHANGE_TIMEOUT_MS) {
+            val after = currentScreenSnapshot()
+            val verified = submitted && ChainVerification.searchResultsVerified(
+                before, after, query, svc.hasFocusedEditableField(),
+            )
+            if (verified) {
+                run.history += "search_submit VERIFIED [submitted \"$query\" via IME/suggestion; results page visible]"
+                planNext(run)
+            } else if (attempt < 1) {
+                run.history += "search_submit attempt ${attempt + 1} not verified (submitted=$submitted, still editing=${svc.hasFocusedEditableField()}); retrying IME/suggestion"
+                submitSearchAndVerify(run, query, attempt + 1)
+            } else {
+                run.history += "search_submit FAILED [query typed but results page not verified after IME/suggestion retries; do not claim searched, choose another route]"
+                overlay?.showProgress("Search didn't submit — trying another route", append = true)
+                planNext(run)
+            }
+        }
+    }
+
     private fun executeAgentStep(run: AgentRun, beforeScreen: String, command: VoiceCommand, decision: PlannerDecision) {
         run.internalReplans = 0
         run.actionCount++
@@ -1650,7 +1763,31 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                     run.history += "$description [$receipt]"
                     overlay?.showProgress("That didn’t work — trying another route", append = true)
                     planNext(run)
+                } else if (command is VoiceCommand.TypeText && isSearchContext(beforeScreen, run.goal, decision)) {
+                    // Google/search chain: typing is not searching. Submit
+                    // deterministically and verify the results page.
+                    run.artifacts["last_typed"] = command.text
+                    run.history += "$description [typed query verified in field; submitting search]"
+                    overlay?.showProgress("Submitting search", append = true)
+                    submitSearchAndVerify(run, command.text)
+                } else if (command == VoiceCommand.Submit) {
+                    val query = run.artifacts["last_typed"]
+                        ?: VoiceAccessibilityService.instance?.focusedFieldText().orEmpty()
+                    if (query.isNotBlank() && isSearchContext(beforeScreen, run.goal, decision)) {
+                        submitSearchAndVerify(run, query)
+                    } else {
+                        waitForScreenReady(beforeScreen, ACTION_CHANGE_TIMEOUT_MS) {
+                            val receipt = ActionReceipts.receipt(
+                                command, beforeScreen, currentScreenSnapshot(),
+                                VoiceAccessibilityService.instance?.focusedFieldText(),
+                            )
+                            diagnostics.record("Receipt: $receipt")
+                            run.history += "$description [$receipt]"
+                            planNext(run)
+                        }
+                    }
                 } else {
+                    if (command is VoiceCommand.TypeText) run.artifacts["last_typed"] = command.text
                     updateState(VoiceOrbView.State.SOLVING, "Checking result")
                     waitForScreenReady(beforeScreen, ACTION_CHANGE_TIMEOUT_MS) {
                         val receipt = ActionReceipts.receipt(
