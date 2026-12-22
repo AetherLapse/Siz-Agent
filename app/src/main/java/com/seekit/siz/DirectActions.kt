@@ -136,6 +136,12 @@ object DirectCommandParser {
     fun parse(raw: String): DirectAction? {
         val text = CommandText.normalize(raw)
         val lower = text.lowercase(Locale.getDefault())
+        // Routing guard: search/play with additional context (copy link,
+        // send, share, then...) is a chain for the planner/direct-action
+        // registry. Plain search stays a quick direct action below.
+        val searchLike = listOf("search", "find", "google", "look up", "youtube", "play")
+            .any { lower.startsWith(it) }
+        if (searchLike && ChainRouting.hasAdditionalContext(lower)) return null
 
         when (lower) {
             "play music", "resume music", "resume playback" -> return DirectAction.ControlMedia(MediaControl.PLAY)

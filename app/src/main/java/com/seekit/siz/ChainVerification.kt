@@ -108,3 +108,35 @@ internal object ChainVerification {
         return false
     }
 }
+
+/**
+ * Routing guard: plain search is a quick direct action; search with
+ * additional context (copy link, send, share, then...) is a chain and
+ * must go to the planner / direct-action registry, never the quick search
+ * that would swallow the extra steps into the query.
+ */
+internal object ChainRouting {
+
+    private val additionalMarkers = listOf(
+        "copy link", "copy the link", "copy its link", "copy url",
+        "send it", "send to", "send the link", "share it", "share the link",
+        "paste", "whatsapp", "telegram", "forward",
+        "and then", "then send", "then copy", "then share", "after that",
+        "open the first", "first result and", "download it",
+    )
+
+    fun hasAdditionalContext(text: String): Boolean {
+        val t = text.lowercase(Locale.ROOT)
+        if (additionalMarkers.any { t.contains(it) }) return true
+        // "search X and <verb>" / "find X, copy/send/share..."
+        return Regex("""\b(?:and|,)\s+(?:copy|send|share|paste|forward|open|download)\b""")
+            .containsMatchIn(t)
+    }
+
+    fun isPlainSearch(text: String): Boolean {
+        val t = text.trim().lowercase(Locale.ROOT)
+        val searchLike = listOf("search", "find", "google", "look up", "youtube")
+            .any { t.startsWith(it) }
+        return searchLike && !hasAdditionalContext(t)
+    }
+}

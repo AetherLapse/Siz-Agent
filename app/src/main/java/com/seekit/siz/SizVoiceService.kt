@@ -365,6 +365,14 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         updateState(VoiceOrbView.State.BREATHING, "Thinking")
         overlay?.setCommand(utterance)
         overlay?.showProgress("Understanding")
+        // Routing guard: additional context (copy link/send/share/then)
+        // goes to planner/direct-action chain; plain search below stays a
+        // quick direct action.
+        if (ChainRouting.hasAdditionalContext(text) && planner.isConfigured()) {
+            diagnostics.record("Route: additional context chain -> planner")
+            startAgentPlan(text)
+            return
+        }
         if (VoiceRequests.readScreen(text)) {
             readScreenLocally()
             return
@@ -1314,6 +1322,8 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         val invocation = when (decision.action) {
             "youtube_search" -> DirectActionRegistry.youtubeSearch(
                 decision.target, if (decision.app.contains("copy", true)) YoutubeSearchMode.COPY_LINK else YoutubeSearchMode.PLAY)
+            "google_search" -> DirectActionRegistry.googleSearch(
+                decision.target, decision.app.contains("copy", true))
             "verify_clipboard" -> DirectActionRegistry.verifyClipboard(decision.target.takeIf(String::isNotBlank))
             "whatsapp_open_chat" -> DirectActionRegistry.whatsappOpenChat(decision.recipient.ifBlank { decision.target })
             "whatsapp_send" -> DirectActionRegistry.whatsappSend(decision.message.ifBlank { decision.target })
@@ -1331,6 +1341,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         overlay?.showProgress(decision.status.ifBlank { "Working" }, append = true)
         when (decision.action) {
             "youtube_search" -> executeYoutubeSearch(run, screen, decision)
+            "google_search" -> executeGoogleSearch(run, screen, decision)
             "verify_clipboard" -> {
                 val clip = readClipboard()
                 val expected = decision.target
@@ -1418,6 +1429,57 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                     "copy tapped but clipboard read-back was not a verified YouTube video URL (slug link rejected); nothing bound, never paste unverified")
             }
         }, 700L)
+    }
+
+    private fun setClipboard(text: String): Boolean = runCatching {
+        val cm = getSystemService(ClipboardManager::class.java) ?: return false
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("Siz", text))
+        readClipboard() == text
+    }.getOrDefault(false)
+
+    private fun executeGoogleSearch(run: AgentRun, screen: String, decision: PlannerDecision) {
+        val copy = decision.app.contains("copy", true)
+        val query = decision.target.trim()
+        if (query.isBlank()) { chainReceipt(run, "google_search", false, "blank query"); return }
+        val result = intentRouter.execute(DirectAction.Search(query))
+        if (result is DirectActionResult.Unsupported) {
+            chainReceipt(run, "google_search", false, result.reason); return
+        }
+        waitForScreenReady(screen, APP_LAUNCH_TIMEOUT_MS) {
+            val svc = VoiceAccessibilityService.instance
+            val after = currentScreenSnapshot()
+            val resultsOk = svc != null && ChainVerification.searchResultsVerified(
+                screen, after, query, svc.hasFocusedEditableField(),
+            )
+            if (!resultsOk) {
+                // Landed in the search box instead of results: submit via
+                // IME/suggestion and verify, same as the typed-query path.
+                run.artifacts["last_typed"] = query
+                submitSearchAndVerify(run, query, onVerified = {
+                    if (copy) finishGoogleCopy(run, query)
+                    else chainReceipt(run, "google_search", true, "mode=search results page verified for \"$query\"")
+                })
+                return@waitForScreenReady
+            }
+            if (!copy) {
+                chainReceipt(run, "google_search", true, "mode=search results page verified for \"$query\"")
+                return@waitForScreenReady
+            }
+            finishGoogleCopy(run, query)
+        }
+    }
+
+    private fun finishGoogleCopy(run: AgentRun, query: String) {
+        val url = "https://www.google.com/search?q=" + android.net.Uri.encode(query)
+        if (setClipboard(url)) {
+            run.artifacts["clipboard"] = url
+            chainReceipt(run, "google_search", true,
+                "mode=copy_link results verified; Google search URL clipboard read-back verified; \$clipboard bound")
+        } else {
+            run.artifacts.remove("clipboard")
+            chainReceipt(run, "google_search", false,
+                "results verified but clipboard read-back failed; nothing bound, never paste unverified")
+        }
     }
 
     private fun executeWhatsappOpenChat(run: AgentRun, screen: String, decision: PlannerDecision) {
@@ -1702,7 +1764,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
      * Search button) and a results page verified before planning continues.
      * Typing alone is never a completed search.
      */
-    private fun submitSearchAndVerify(run: AgentRun, query: String, attempt: Int = 0) {
+    private fun submitSearchAndVerify(run: AgentRun, query: String, attempt: Int = 0, onVerified: (() -> Unit)? = null) {
         val svc = VoiceAccessibilityService.instance
         if (svc == null || query.isBlank()) {
             run.history += "search_submit FAILED [no accessibility service or blank query; results not verified]"
@@ -1717,10 +1779,10 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             )
             if (verified) {
                 run.history += "search_submit VERIFIED [submitted \"$query\" via IME/suggestion; results page visible]"
-                planNext(run)
+                if (onVerified != null) onVerified() else planNext(run)
             } else if (attempt < 1) {
                 run.history += "search_submit attempt ${attempt + 1} not verified (submitted=$submitted, still editing=${svc.hasFocusedEditableField()}); retrying IME/suggestion"
-                submitSearchAndVerify(run, query, attempt + 1)
+                submitSearchAndVerify(run, query, attempt + 1, onVerified)
             } else {
                 run.history += "search_submit FAILED [query typed but results page not verified after IME/suggestion retries; do not claim searched, choose another route]"
                 overlay?.showProgress("Search didn't submit — trying another route", append = true)
@@ -2248,7 +2310,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         private const val ACTION_STOP = "com.seekit.siz.action.STOP"
         const val ACTION_SYSTEM_ASSIST = "com.seekit.siz.action.SYSTEM_ASSIST"
         private const val MAX_AGENT_ACTIONS = 12
-        private val DIRECT_CHAIN_ACTIONS = setOf("youtube_search", "verify_clipboard", "whatsapp_open_chat", "whatsapp_send")
+        private val DIRECT_CHAIN_ACTIONS = setOf("youtube_search", "google_search", "verify_clipboard", "whatsapp_open_chat", "whatsapp_send")
         private const val MAX_INTERNAL_REPLANS = 2
         private const val MAX_PLANNER_REQUEST_RETRIES = 2
         private const val PLANNER_RETRY_BASE_MS = 450L

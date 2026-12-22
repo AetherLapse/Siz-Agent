@@ -69,3 +69,18 @@ class ChainVerificationTest {
         )
     }
 }
+// Routing: plain search = quick action; additional context = planner chain.
+class ChainRoutingTest {
+    @org.junit.Test fun plainSearchStaysQuick() {
+        org.junit.Assert.assertTrue(ChainRouting.isPlainSearch("search paper rings"))
+        org.junit.Assert.assertTrue(ChainRouting.isPlainSearch("google paper rings"))
+        org.junit.Assert.assertFalse(ChainRouting.hasAdditionalContext("search paper rings on youtube"))
+    }
+
+    @org.junit.Test fun additionalContextGoesToPlanner() {
+        org.junit.Assert.assertTrue(ChainRouting.hasAdditionalContext("find paper rings copy link send to Krishna Raj on WhatsApp"))
+        org.junit.Assert.assertTrue(ChainRouting.hasAdditionalContext("search raabta and share it"))
+        org.junit.Assert.assertTrue(ChainRouting.hasAdditionalContext("google paper rings then send the link"))
+        org.junit.Assert.assertFalse(ChainRouting.isPlainSearch("search paper rings copy link"))
+    }
+}

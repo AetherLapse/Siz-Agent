@@ -209,7 +209,7 @@ class PlannerClient(private val context: Context) {
             "navigate", "dial", "sms", "whatsapp", "telegram", "email", "set_alarm", "set_timer",
             "open_url", "camera", "settings", "web_search", "play_store_search", "calendar_event",
             "share_text", "media_control", "volume", "screenshot", "lock_screen",
-            "youtube_search", "verify_clipboard", "whatsapp_open_chat", "whatsapp_send"
+            "youtube_search", "google_search", "verify_clipboard", "whatsapp_open_chat", "whatsapp_send"
         )
 
         private val SYSTEM_PROMPT: String get() = """
@@ -225,11 +225,12 @@ class PlannerClient(private val context: Context) {
             ask_user, answer, play_media, search_app, navigate, dial, sms, whatsapp, telegram, email,
             set_alarm, set_timer, open_url, camera, settings, web_search, play_store_search,
             calendar_event, share_text, media_control, volume, screenshot, lock_screen,
-            youtube_search, verify_clipboard, whatsapp_open_chat, whatsapp_send.
+            youtube_search, google_search, verify_clipboard, whatsapp_open_chat, whatsapp_send.
 
             DIRECT ACTION REGISTRY (compose chains ONLY from these; one step per reply):
             ${'$'}{DirectActionRegistry.plannerCatalog()}
             - youtube_search: target=query, app=play or copy_link. copy_link binds ${'$'}clipboard after clipboard read-back.
+            - google_search: target=query, app=search or copy_link. copy_link binds ${'$'}clipboard to the verified Google search URL after results page verification.
             - verify_clipboard: target=expected substring (may be empty); binds verified ${'$'}clipboard.
             - whatsapp_open_chat: recipient=contact NAME (never invent a number).
             - whatsapp_send: message=exact text or ${'$'}clipboard; STOP-BEFORE-COMMIT, user confirms before Send.

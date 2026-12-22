@@ -46,6 +46,13 @@ object CommandRouter {
         val trimmed = CommandText.normalize(text).trim().trimEnd('.', '?', '!')
         if (trimmed.isBlank()) return Decision(Kind.SINGLE, note = "empty utterance")
 
+        // Additional context (copy link/send/share/then) = chain: planner
+        // composes direct actions. Plain search never reaches here; it is
+        // handled earlier as a quick direct action.
+        if (ChainRouting.hasAdditionalContext(trimmed) && plannerConfigured) {
+            return Decision(Kind.PLANNER, note = "additional context chain")
+        }
+
         // 1. Alias / fuzzy — primary matcher for actions.
         ActionAliases.match(trimmed)?.let { match ->
             return when (val target = match.entry.action) {

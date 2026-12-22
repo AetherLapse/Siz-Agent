@@ -214,6 +214,21 @@ object DirectActionRegistry {
             description = "Search YouTube and play the first relevant result, or copy its link",
         ),
         entry(
+            name = "google_search",
+            params = listOf(
+                param("query", description = "what to search Google for"),
+                param("mode", type = ParamType.ENUM, allowed = listOf("search", "copy_link"),
+                    description = "search only, or search and copy the Google search link"),
+            ),
+            precondition = "Query is non-blank",
+            postcondition = "Google results page for the query is visible. " +
+                "mode=copy_link: the Google search URL is on the clipboard, bound to \$clipboard",
+            verify = "Results page read back (query + result tabs, not still editing). " +
+                "mode=copy_link: clipboard read back equals the Google search URL",
+            produces = listOf(ProducedVariable("clipboard", whenParams = mapOf("mode" to "copy_link"))),
+            description = "Search Google, optionally copying the search link for a chain",
+        ),
+        entry(
             name = "verify_clipboard",
             params = listOf(
                 param("expected_contains", required = false,
@@ -427,6 +442,9 @@ object DirectActionRegistry {
 
     fun youtubeSearch(query: String, mode: YoutubeSearchMode): ActionInvocation =
         ActionInvocation("youtube_search", mapOf("query" to query, "mode" to mode.wire))
+
+    fun googleSearch(query: String, copyLink: Boolean): ActionInvocation =
+        ActionInvocation("google_search", mapOf("query" to query, "mode" to if (copyLink) "copy_link" else "search"))
 
     fun verifyClipboard(expectedContains: String? = null): ActionInvocation =
         ActionInvocation(
