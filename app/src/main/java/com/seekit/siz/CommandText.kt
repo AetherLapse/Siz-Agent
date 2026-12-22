@@ -7,9 +7,12 @@ internal object CommandText {
         RegexOption.IGNORE_CASE,
     )
 
+    private val leadingPlease = Regex("""^please\s+""", RegexOption.IGNORE_CASE)
+    private val mediaStart = Regex("""^(?:play|listen to|search|find)\s""", RegexOption.IGNORE_CASE)
+
     fun normalize(raw: String): String {
-        val text = raw.trim().replaceFirst(Regex("""^please\s+""", RegexOption.IGNORE_CASE), "")
-        if (!Regex("""^(?:play|listen to|search|find)\s""", RegexOption.IGNORE_CASE).containsMatchIn(text)) return text
+        val text = raw.trim().replaceFirst(leadingPlease, "")
+        if (!mediaStart.containsMatchIn(text)) return text
         return providerCourtesy.replace(text) { " ${it.groupValues[1]} ${it.groupValues[2]}" }
     }
 }

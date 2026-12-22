@@ -13,32 +13,46 @@ sealed interface ExtensionCommand {
 }
 
 object ExtensionCommandParser {
-    private fun match(regex: String, text: String) = Regex(regex, RegexOption.IGNORE_CASE).matchEntire(text)
+    // Compiled once: parse() runs on every utterance, and Regex(String)
+    // recompiles the pattern on each call.
+    private fun match(regex: Regex, text: String) = regex.matchEntire(text)
+    private val appInfo = Regex("""^(?:show|open)\s+app\s+(?:info|permissions)\s+for\s+(.+)$""", RegexOption.IGNORE_CASE)
+    private val call = Regex("""^(?:call|phone)\s+(.+)$""", RegexOption.IGNORE_CASE)
+    private val brightness = Regex("""^(?:set\s+)?brightness(?:\s+to)?\s+(\d{1,3})\s*(?:%|percent)?$""", RegexOption.IGNORE_CASE)
+    private val torchA = Regex("""^(?:turn\s+)?(?:the\s+)?(?:flashlight|torch)\s+(on|off)$""", RegexOption.IGNORE_CASE)
+    private val torchB = Regex("""^turn\s+(on|off)\s+(?:the\s+)?(?:flashlight|torch)$""", RegexOption.IGNORE_CASE)
+    private val rotation = Regex("""^(?:turn\s+)?(?:auto[ -]?)?rotation\s+(on|off)$""", RegexOption.IGNORE_CASE)
+    private val reply = Regex("""^reply\s+to\s+(.+?)\s+saying\s+(.+)$""", RegexOption.IGNORE_CASE)
+    private val translate = Regex("""^translate\s+(?:this|this page|my screen|this screen)\s+(?:to|into)\s+([\p{L} -]{2,40})$""", RegexOption.IGNORE_CASE)
+    private val screen = Regex(
+        """[\p{P}\s]*(?:please\s+)?(?:(?:summari[sz]e|describe|read|scan|explain|analyse|analys[ei]s|analyze)\s+(?:(?:my|this|the)\s+)?(?:screen|page|display|image|screenshot)|what(?:\s+is|['’]s)\s+on\s+(?:(?:my|this|the)\s+)?(?:screen|display)|what\s+(?:do|can)\s+you\s+see)(?:\s+for\s+me)?(?:\s+please)?[\p{P}\s]*""",
+        RegexOption.IGNORE_CASE,
+    )
     fun parse(raw: String): ExtensionCommand? {
         val text = CommandText.normalize(raw).trim().trimEnd('.', '?')
-        match("""^(?:show|open)\s+app\s+(?:info|permissions)\s+for\s+(.+)$""", text)?.let {
+        match(appInfo, text)?.let {
             return ExtensionCommand.AppInfo(it.groupValues[1].trim())
         }
-        match("""^(?:call|phone)\s+(.+)$""", text)?.let {
+        match(call, text)?.let {
             val (recipient, slot) = SimSelector.split(it.groupValues[1])
             return ExtensionCommand.Call(recipient, slot)
         }
-        match("""^(?:set\s+)?brightness(?:\s+to)?\s+(\d{1,3})\s*(?:%|percent)?$""", text)?.let {
+        match(brightness, text)?.let {
             return it.groupValues[1].toInt().takeIf { value -> value in 1..100 }?.let { value -> ExtensionCommand.Brightness(value) }
         }
-        match("""^(?:turn\s+)?(?:the\s+)?(?:flashlight|torch)\s+(on|off)$""", text)?.let {
+        match(torchA, text)?.let {
             return ExtensionCommand.Torch(it.groupValues[1].equals("on", true))
         }
-        match("""^turn\s+(on|off)\s+(?:the\s+)?(?:flashlight|torch)$""", text)?.let {
+        match(torchB, text)?.let {
             return ExtensionCommand.Torch(it.groupValues[1].equals("on", true))
         }
-        match("""^(?:turn\s+)?(?:auto[ -]?)?rotation\s+(on|off)$""", text)?.let {
+        match(rotation, text)?.let {
             return ExtensionCommand.Rotation(it.groupValues[1].equals("on", true))
         }
-        match("""^reply\s+to\s+(.+?)\s+saying\s+(.+)$""", text)?.let {
+        match(reply, text)?.let {
             return ExtensionCommand.Reply(it.groupValues[1].trim(), it.groupValues[2].trim())
         }
-        match("""^translate\s+(?:this|this page|my screen|this screen)\s+(?:to|into)\s+([\p{L} -]{2,40})$""", text)?.let {
+        match(translate, text)?.let {
             return ExtensionCommand.Screen(it.groupValues[1].trim())
         }
         return when (text.lowercase()) {
@@ -49,12 +63,5 @@ object ExtensionCommandParser {
         }
     }
 
-    private fun isScreenRequest(text: String): Boolean = match(
-        """[\p{P}\s]*(?:please\s+)?(?:""" +
-            """(?:summari[sz]e|describe|read|scan|explain|analyse|analys[ei]s|analyze)\s+(?:(?:my|this|the)\s+)?(?:screen|page|display|image|screenshot)|""" +
-            """what(?:\s+is|['’]s)\s+on\s+(?:(?:my|this|the)\s+)?(?:screen|display)|""" +
-            """what\s+(?:do|can)\s+you\s+see""" +
-            """)(?:\s+for\s+me)?(?:\s+please)?[\p{P}\s]*""",
-        text,
-    ) != null
+    private fun isScreenRequest(text: String): Boolean = match(screen, text) != null
 }

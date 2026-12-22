@@ -23,19 +23,27 @@ sealed interface VoiceCommand {
 }
 
 object CommandParser {
+    // Compiled once; parse/plan run on every utterance.
+    private val andVerb = Regex("\\s+and\\s+(?=(?:tap|click|press|select|choose|type|write|enter|search|find|play|send|message|call|set|turn|create|post|upload|download|navigate|book|order|check|scroll|swipe|go|open|launch|show|long press)\\b)", RegexOption.IGNORE_CASE)
+    private val thenSplit = Regex("\\s+(?:and then|then)\\s+|[,;]", RegexOption.IGNORE_CASE)
+    private val searchQueryPattern = Regex("^(?:search(?: for)?|find)\\s+(.+)$", RegexOption.IGNORE_CASE)
+    private val taskWords = Regex(
+        "\\b(open|launch|start|tap|click|press|select|type|write|enter|search|find|play|send|message|call|set|turn|create|post|upload|download|navigate|book|order|show|scroll|swipe|go to|check|screenshot|lock)\\b",
+        RegexOption.IGNORE_CASE
+    )
+    private val swipePattern = Regex("^(?:swipe|slide)\\s+(up|down|left|right)$")
+    private val targetPrefix = Regex("^(?:(?:on|at)\\s+the|on|at|the)\\s+", RegexOption.IGNORE_CASE)
+    private val targetSuffix = Regex("\\s+(?:button|icon|tab)$", RegexOption.IGNORE_CASE)
     fun parse(input: String): VoiceCommand = parseStep(input) ?: VoiceCommand.Question(input.trim())
 
     fun plan(input: String): List<VoiceCommand> {
-        val normalized = input.trim().replace(
-            Regex("\\s+and\\s+(?=(?:tap|click|press|select|choose|type|write|enter|search|find|play|send|message|call|set|turn|create|post|upload|download|navigate|book|order|check|scroll|swipe|go|open|launch|show|long press)\\b)", RegexOption.IGNORE_CASE),
-            " then "
-        )
-        val parts = normalized.split(Regex("\\s+(?:and then|then)\\s+|[,;]", RegexOption.IGNORE_CASE))
+        val normalized = input.trim().replace(andVerb, " then ")
+        val parts = normalized.split(thenSplit)
             .map(String::trim).filter(String::isNotBlank)
         val actions = mutableListOf<VoiceCommand>()
         var fullyParsed = true
         parts.forEach { part ->
-            val searchQuery = Regex("^(?:search(?: for)?|find)\\s+(.+)$", RegexOption.IGNORE_CASE)
+            val searchQuery = searchQueryPattern
                 .find(part)?.groupValues?.getOrNull(1)?.trim()
             if (searchQuery != null) {
                 actions += VoiceCommand.Tap("search")
@@ -51,10 +59,7 @@ object CommandParser {
         return if (fullyParsed) actions else emptyList()
     }
 
-    fun looksLikeTask(input: String): Boolean = Regex(
-        "\\b(open|launch|start|tap|click|press|select|type|write|enter|search|find|play|send|message|call|set|turn|create|post|upload|download|navigate|book|order|show|scroll|swipe|go to|check|screenshot|lock)\\b",
-        RegexOption.IGNORE_CASE
-    ).containsMatchIn(input)
+    fun looksLikeTask(input: String): Boolean = taskWords.containsMatchIn(input)
 
     private fun parseStep(raw: String): VoiceCommand? {
         val text = raw.trim().removePrefix("please ").trim()
@@ -73,7 +78,7 @@ object CommandParser {
         if (lower in setOf("submit", "press enter", "hit enter", "send it", "search now")) return VoiceCommand.Submit
         if (lower == "scroll down") return VoiceCommand.ScrollDown
         if (lower == "scroll up") return VoiceCommand.ScrollUp
-        Regex("^(?:swipe|slide)\\s+(up|down|left|right)$").find(lower)?.groupValues?.get(1)?.let {
+        swipePattern.find(lower)?.groupValues?.get(1)?.let {
             return VoiceCommand.Swipe(SwipeDirection.valueOf(it.uppercase()))
         }
         if (lower in setOf("go back", "back")) return VoiceCommand.Back
@@ -87,7 +92,7 @@ object CommandParser {
     }
 
     private fun cleanTarget(value: String): String = value.trim()
-        .replace(Regex("^(?:(?:on|at)\\s+the|on|at|the)\\s+", RegexOption.IGNORE_CASE), "")
-        .replace(Regex("\\s+(?:button|icon|tab)$", RegexOption.IGNORE_CASE), "")
+        .replace(targetPrefix, "")
+        .replace(targetSuffix, "")
         .trim()
 }

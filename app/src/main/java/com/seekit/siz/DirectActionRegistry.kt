@@ -676,29 +676,43 @@ object DirectActionRegistry {
      * core + goal-matching tools, names only for the rest. Same registry,
      * far fewer tokens per turn, and the model still knows every tool exists.
      */
-    fun plannerCatalogFor(goal: String, screenPackage: String = "", maxDetailed: Int = 20): String {
-        val core = setOf(
-            "open_app", "tap", "type_text", "submit", "scroll_down", "scroll_up",
-            "back", "home", "verify_clipboard", "create_artifact",
-        )
-        val goalTokens = AgentContext.tokens(goal + " " + screenPackage.replace('.', ' '))
-        fun score(entry: RegistryEntry): Int {
-            if (entry.name in core) return 100
-            val hay = AgentContext.tokens(
+    private val coreActions = setOf(
+        "open_app", "tap", "type_text", "submit", "scroll_down", "scroll_up",
+        "back", "home", "verify_clipboard", "create_artifact",
+    )
+    // Entry text is constant: tokenize once, not on every planner turn.
+    private val entryTokens: Map<String, Set<String>> by lazy {
+        entries.associate { entry ->
+            entry.name to AgentContext.tokens(
                 entry.name.replace('_', ' ') + " " + entry.description + " " +
                     entry.params.joinToString(" ") { it.name + " " + it.description })
-            var s = hay.intersect(goalTokens).size * 10
+        }
+    }
+    private val exposedEntries: List<RegistryEntry> by lazy {
+        entries.filter { it.plannerNames.isNotEmpty() }
+    }
+    // A chain re-asks with the same goal each turn; only the package changes.
+    private var catalogCacheKey: String? = null
+    private var catalogCacheValue: String = ""
+
+    fun plannerCatalogFor(goal: String, screenPackage: String = "", maxDetailed: Int = 20): String {
+        val cacheKey = "$maxDetailed|$screenPackage|$goal"
+        if (cacheKey == catalogCacheKey) return catalogCacheValue
+        val goalTokens = AgentContext.tokens(goal + " " + screenPackage.replace('.', ' '))
+        fun score(entry: RegistryEntry): Int {
+            if (entry.name in coreActions) return 100
+            var s = entryTokens[entry.name].orEmpty().intersect(goalTokens).size * 10
             if (screenPackage.contains("whatsapp") && entry.name.startsWith("whatsapp")) s += 50
             if (screenPackage.contains("youtube") && entry.name.startsWith("youtube")) s += 50
             if (entry.confirmation == Confirmation.STOP_BEFORE_COMMIT) s += 1
             return s
         }
-        val exposed = entries.filter { it.plannerNames.isNotEmpty() }
+        val exposed = exposedEntries
         val detailed = exposed.sortedByDescending(::score).take(maxDetailed)
         val detailedNames = detailed.map { it.name }.toSet()
         val rest = exposed.filter { it.name !in detailedNames }
             .flatMap { it.plannerNames }.sorted()
-        return buildString {
+        val catalog = buildString {
             appendLine("Compose chains using ONLY these actions. Args may reference \$variables bound by earlier steps.")
             appendLine("Detailed tools for this goal:")
             for (entry in detailed) appendLine(catalogLine(entry))
@@ -707,6 +721,9 @@ object DirectActionRegistry {
             }
             append("Control verbs (not actions): ${plannerControlActions.joinToString(", ")}.")
         }
+        catalogCacheKey = cacheKey
+        catalogCacheValue = catalog
+        return catalog
     }
 
     private fun catalogLine(entry: RegistryEntry): String = buildString {

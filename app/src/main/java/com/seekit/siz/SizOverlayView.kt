@@ -12,7 +12,6 @@ import android.os.Build
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
-import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -35,6 +34,8 @@ class SizOverlayView(
     private val onSpeak: (String) -> Unit = {},
 ) : LinearLayout(context) {
 
+    // Cached: onMeasure runs repeatedly while the sheet animates.
+    private val prefs = context.getSharedPreferences("siz", Context.MODE_PRIVATE)
     private val orb = VoiceOrbView(context)
     private val status = TextView(context)
     private val responseContent = LinearLayout(context)
@@ -144,8 +145,7 @@ class SizOverlayView(
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val available = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
         val pillDp = SizSettings.overlayPillWidthDp(
-            context.getSharedPreferences("siz", android.content.Context.MODE_PRIVATE)
-                .getInt(SizSettings.OVERLAY_PILL_SIZE, SizSettings.DEFAULT_OVERLAY_PILL_SIZE)
+            prefs.getInt(SizSettings.OVERLAY_PILL_SIZE, SizSettings.DEFAULT_OVERLAY_PILL_SIZE)
         )
         pillPanel.layoutParams.width = available.coerceIn(0, dp(pillDp.toFloat()).toInt())
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)

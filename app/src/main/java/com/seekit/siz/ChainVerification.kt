@@ -180,18 +180,19 @@ internal object ChainRouting {
         "open the first", "first result and", "download it",
     )
 
+    private val andVerb = Regex("""\b(?:and|,)\s+(?:copy|send|share|paste|forward|open|download)\b""")
+    private val searchStarts = arrayOf("search", "find", "google", "look up", "youtube")
+
     fun hasAdditionalContext(text: String): Boolean {
         val t = text.lowercase(Locale.ROOT)
         if (additionalMarkers.any { t.contains(it) }) return true
         // "search X and <verb>" / "find X, copy/send/share..."
-        return Regex("""\b(?:and|,)\s+(?:copy|send|share|paste|forward|open|download)\b""")
-            .containsMatchIn(t)
+        return andVerb.containsMatchIn(t)
     }
 
     fun isPlainSearch(text: String): Boolean {
         val t = text.trim().lowercase(Locale.ROOT)
-        val searchLike = listOf("search", "find", "google", "look up", "youtube")
-            .any { t.startsWith(it) }
+        val searchLike = searchStarts.any { t.startsWith(it) }
         return searchLike && !hasAdditionalContext(t)
     }
 }

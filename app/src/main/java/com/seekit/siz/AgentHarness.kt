@@ -172,19 +172,25 @@ object AgentContext {
         "this", "that", "please", "with", "from", "into", "open", "send",
     )
 
+    private val tokenSplit = Regex("""[^a-z0-9]+""")
+    private val otpPattern = Regex("""(?i)\b(otp|one[ -]?time|verification|security)\s*(code)?\s*[:#]?\s*\d{4,8}\b""")
+    private val cardPattern = Regex("""\b(?:\d[ -]?){13,19}\b""")
+    private val passwordPattern = Regex("""(?i)(password|passcode|pin)\s*[:=]\s*\S+""")
+    private val numberPattern = Regex("""\+?\d[\d\s-]{8,}\d""")
+
     fun tokens(text: String): Set<String> = text.lowercase()
-        .split(Regex("""[^a-z0-9]+"""))
+        .split(tokenSplit)
         .filter { it.length > 2 && it !in stopWords }
         .toSet()
 
     /** Mask secrets that must never reach a model: OTPs, cards, long digit runs, passwords. */
     fun redact(text: String): String {
         var out = text
-        out = out.replace(Regex("""(?i)\b(otp|one[ -]?time|verification|security)\s*(code)?\s*[:#]?\s*\d{4,8}\b"""),
+        out = out.replace(otpPattern,
             "$1 code [redacted]")
-        out = out.replace(Regex("""\b(?:\d[ -]?){13,19}\b"""), "[card redacted]")
-        out = out.replace(Regex("""(?i)(password|passcode|pin)\s*[:=]\s*\S+"""), "$1: [redacted]")
-        out = out.replace(Regex("""\+?\d[\d\s-]{8,}\d""")) { match ->
+        out = out.replace(cardPattern, "[card redacted]")
+        out = out.replace(passwordPattern, "$1: [redacted]")
+        out = out.replace(numberPattern) { match ->
             val digits = match.value.count(Char::isDigit)
             if (digits >= 10) "[number …${match.value.filter(Char::isDigit).takeLast(4)}]" else match.value
         }
