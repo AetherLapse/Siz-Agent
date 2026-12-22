@@ -628,7 +628,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             showSessionResponse(it, role = role)
             diagnostics.record("Local command handled")
             finishCommandSession()
-        }, onFailure = { fail(it.detail ?: "Action unavailable") })
+        }, onFailure = { fail(it.message ?: "Action unavailable") })
     }
 
     private fun confirmExtension(prompt: String, action: () -> Unit) {
@@ -707,7 +707,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                                     // Screen text can contain private content. Keep it out of chat history.
                                     overlay?.showResponse(it, if (prompt == null) "ON-DEVICE OCR" else "LOCAL MODEL")
                                     finishCommandSession()
-                                }, onFailure = { fail(it.detail ?: "Unable to read this screen.") })
+                                }, onFailure = { fail(it.message ?: "Unable to read this screen.") })
                             }
                         }
                     }
@@ -720,7 +720,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         when (command) {
             is ExtensionCommand.Call -> {
                 val target = runCatching { localTools.resolveCall(command.recipient) }
-                    .getOrElse { fail(it.detail ?: "Contact unavailable"); return }
+                    .getOrElse { fail(it.message ?: "Contact unavailable"); return }
                 registerCallMonitor()
                 extensionResult(runCatching { localTools.call(target.copy(simSlot = command.simSlot)) })
             }
@@ -728,7 +728,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                 val listener = NotificationAccessService.instance
                     ?: run { fail("Enable notification access for Siz in Settings first."); return }
                 val prepared = runCatching { listener.prepareReply(command.sender, command.text) }
-                    .getOrElse { fail(it.detail ?: "Notification reply unavailable"); return }
+                    .getOrElse { fail(it.message ?: "Notification reply unavailable"); return }
                 confirmExtension("Reply to ${prepared.first.sender} in ${prepared.first.app}: “${command.text}”? ") {
                     extensionResult(runCatching { prepared.second() })
                 }
@@ -736,7 +736,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             is ExtensionCommand.Notifications -> {
                 val listener = NotificationAccessService.instance
                     ?: run { fail("Enable notification access for Siz in Settings first."); return }
-                val previews = runCatching { listener.previews() }.getOrElse { fail(it.detail ?: "Notifications unavailable"); return }
+                val previews = runCatching { listener.previews() }.getOrElse { fail(it.message ?: "Notifications unavailable"); return }
                 val detail = previews.joinToString("\n") { "${it.app} · ${it.sender}: ${it.text}" }.ifBlank { "No readable notifications." }
                 if (command.summarize && previews.isNotEmpty()) {
                     confirmExtension("Send ${previews.size} notification previews to the selected model to summarize? Sensitive-looking previews are excluded.") {
@@ -777,7 +777,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                                         val answer = ai.askVision(question, bytes)
                                         main.post { if (awake && epoch.accepts(token)) extensionResult(answer, Role.ANSWER) }
                                     }
-                                }, onFailure = { fail(it.detail ?: "Screen capture failed") })
+                                }, onFailure = { fail(it.message ?: "Screen capture failed") })
                             }
                         }
                     }, if (android.os.Build.VERSION.SDK_INT < 34) 280L else 0L)
@@ -802,7 +802,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             is ExtensionCommand.Brightness, is ExtensionCommand.Rotation, is ExtensionCommand.Torch -> {
                 runCatching { localTools.change(command) }.fold(
                     onSuccess = { finishDeviceResult(DeviceResult.device(command, it)) },
-                    onFailure = { fail(it.detail ?: "Device setting unavailable.") },
+                    onFailure = { fail(it.message ?: "Device setting unavailable.") },
                 )
             }
         }
@@ -1039,9 +1039,11 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                 fallback()
             } else {
                 val player = MusicPrefs.playerLabel(this, controller.packageName)
-                verifyPlayback(DirectActionResult.MediaLaunch(request.query, false, player), controller) {
-                    fallback()
-                }
+                verifyPlayback(
+                    DirectActionResult.MediaLaunch(request.query, false, player),
+                    controller,
+                    onMissing = { fallback() },
+                )
             }
         }
     }

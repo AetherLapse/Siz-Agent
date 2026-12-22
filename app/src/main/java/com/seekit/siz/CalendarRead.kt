@@ -17,7 +17,7 @@ internal enum class CalendarRange(val label: String) { TODAY("Today"), TOMORROW(
 
 internal object CalendarReadRequest {
     private val readPattern = Regex(
-        "\\b(what'?s|what is|show|list|check|any|do i have)\\b[^.?!]*\\b(calendar|schedule|events?|meetings?)\\b" +
+        "\\b(what'?s|what is|what|show|list|check|any|do i have)\\b[^.?!]*\\b(calendar|schedule|events?|meetings?)\\b" +
             "|\\b(calendar|schedule)\\b[^.?!]*\\b(today|tomorrow|this week|week)\\b" +
             "|\\bmy (calendar|schedule|events?)\\b",
         RegexOption.IGNORE_CASE,

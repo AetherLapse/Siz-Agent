@@ -37,7 +37,7 @@ class CapabilityCatalogTest {
         assertTrue(block.contains("no background execution"))
         assertTrue(block.contains("never claim sent/saved"))
         assertTrue(block.contains("calendar can be read"))
-        assertTrue(block.contains("weather uses Open-Meteo"))
+        assertTrue(block.contains("weather uses open-meteo"))
     }
 
     @Test fun chatPromptForbidsSearchFramingAndCarriesCapabilities() {
