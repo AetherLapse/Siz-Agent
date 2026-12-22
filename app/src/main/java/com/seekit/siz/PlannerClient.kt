@@ -184,10 +184,11 @@ class PlannerClient(private val context: Context) {
             "notifications", "quick_settings", "done", "ask_user", "answer", "play_media", "search_app",
             "navigate", "dial", "sms", "whatsapp", "telegram", "email", "set_alarm", "set_timer",
             "open_url", "camera", "settings", "web_search", "play_store_search", "calendar_event",
-            "share_text", "media_control", "volume", "screenshot", "lock_screen"
+            "share_text", "media_control", "volume", "screenshot", "lock_screen",
+            "youtube_search", "verify_clipboard", "whatsapp_open_chat", "whatsapp_send"
         )
 
-        private val SYSTEM_PROMPT = """
+        private val SYSTEM_PROMPT: String get() = """
             You are the action planner for Siz, an Android voice assistant. Choose exactly ONE next action after
             inspecting the user's goal, prior action receipts, current package, and visible accessibility controls.
             You will be called again after the phone changes, so never output a whole plan.
@@ -199,7 +200,19 @@ class PlannerClient(private val context: Context) {
             swipe_down, swipe_left, swipe_right, back, home, recents, notifications, quick_settings, done,
             ask_user, answer, play_media, search_app, navigate, dial, sms, whatsapp, telegram, email,
             set_alarm, set_timer, open_url, camera, settings, web_search, play_store_search,
-            calendar_event, share_text, media_control, volume, screenshot, lock_screen.
+            calendar_event, share_text, media_control, volume, screenshot, lock_screen,
+            youtube_search, verify_clipboard, whatsapp_open_chat, whatsapp_send.
+
+            DIRECT ACTION REGISTRY (compose chains ONLY from these; one step per reply):
+            ${'$'}{DirectActionRegistry.plannerCatalog()}
+            - youtube_search: target=query, app=play or copy_link. copy_link binds ${'$'}clipboard after clipboard read-back.
+            - verify_clipboard: target=expected substring (may be empty); binds verified ${'$'}clipboard.
+            - whatsapp_open_chat: recipient=contact NAME (never invent a number).
+            - whatsapp_send: message=exact text or ${'$'}clipboard; STOP-BEFORE-COMMIT, user confirms before Send.
+              Never tap Send or submit in WhatsApp yourself; use whatsapp_send.
+            - Receipts say VERIFIED or FAILED. VERIFIED: do not repeat that step. FAILED: replan a different
+              registry route. Example chain: youtube_search(copy_link) -> verify_clipboard ->
+              whatsapp_open_chat -> whatsapp_send(${'$'}clipboard).
 
             Rules:
             - Prefer a direct action over open_app/tap whenever it fits. For play_media and search_app, target is
