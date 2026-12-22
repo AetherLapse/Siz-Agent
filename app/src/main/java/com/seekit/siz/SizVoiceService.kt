@@ -910,6 +910,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         val artifacts: MutableMap<String, String> = mutableMapOf(),
         val loop: AgentLoop = AgentLoop(goal),
         var loopSyncedReceipts: Int = 0,
+        var clipboardAutoCopyRetried: Boolean = false,
     )
 
     private fun recordEvent(role: Role, text: String) {
@@ -1353,6 +1354,32 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                     fail("I stopped after $MAX_AGENT_ACTIONS actions so I wouldn’t get stuck")
                     return
                 }
+                // Re-verifying an unchanged clipboard can never pass (the
+                // turn 6-10 loop). Retry the copy once ourselves when we
+                // are still on YouTube; otherwise fail honestly, no loop.
+                if (decision.action == "verify_clipboard" &&
+                    ChainVerification.verifyRepeatWithoutCopy(run.history)
+                ) {
+                    val query = ChainVerification.youtubeQueryFromGoal(run.goal)
+                    if (!run.clipboardAutoCopyRetried && query != null &&
+                        screen.contains("com.google.android.youtube")
+                    ) {
+                        run.clipboardAutoCopyRetried = true
+                        run.actionCount++
+                        overlay?.showProgress("Copying the link again", append = true)
+                        attemptYoutubeCopy(
+                            run,
+                            decision.copy(action = "youtube_search", target = query, app = "copy_link"),
+                            attempt = 1,
+                        )
+                    } else {
+                        fail(
+                            "I copied the link but couldn't read it back from the clipboard, " +
+                                "so I stopped instead of guessing — nothing was sent.",
+                        )
+                    }
+                    return
+                }
                 val signature = decision.signature()
                 when (run.loopGuard.evaluate(signature, screen)) {
                     RepeatActionDecision.REPLAN -> {
@@ -1472,6 +1499,28 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
     }.getOrNull()?.takeIf(String::isNotBlank)
 
+    /**
+     * Clipboard read that can actually succeed: Android 10+ only lets the
+     * focused app (or default IME) read the clipboard, and the overlay is
+     * FLAG_NOT_FOCUSABLE while awake — so a plain read returns null even
+     * right after YouTube's "Copied" snackbar. Briefly make the overlay
+     * focusable, request focus, read, then restore non-focusable.
+     */
+    private fun readClipboardFocused(onResult: (String?) -> Unit) {
+        readClipboard()?.let { onResult(it); return }
+        val view = overlay
+        if (view == null) { onResult(null); return }
+        setOverlayFocusable(true)
+        view.isFocusable = true
+        view.isFocusableInTouchMode = true
+        view.requestFocus()
+        main.postDelayed({
+            val clip = readClipboard()
+            setOverlayFocusable(false)
+            onResult(clip)
+        }, CLIPBOARD_FOCUS_SETTLE_MS)
+    }
+
     private fun executeDirectChainStep(run: AgentRun, screen: String, decision: PlannerDecision) {
         run.actionCount++; run.internalReplans = 0
         armSessionWatchdog()
@@ -1498,28 +1547,40 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         when (decision.action) {
             "youtube_search" -> executeYoutubeSearch(run, screen, decision)
             "google_search" -> executeGoogleSearch(run, screen, decision)
-            "verify_clipboard" -> {
-                val clip = readClipboard()
+            "verify_clipboard" -> readClipboardFocused { clip ->
                 val expected = decision.target
                 // YouTube links must be real video URLs, never query slugs
                 // like https://youtu.be/paper-rings. Bind only the verified URL.
                 val youtubeUrl = ChainVerification.verifiedYoutubeUrl(clip)
                 val wantsYoutube = expected.contains("youtube", true) || expected.contains("youtu", true) ||
                     (clip != null && ChainVerification.containsYoutubeUrl(clip))
-                if (wantsYoutube) {
-                    if (youtubeUrl != null) {
+                when {
+                    wantsYoutube && youtubeUrl != null -> {
                         run.artifacts["clipboard"] = youtubeUrl
                         chainReceipt(run, decision.action, true, "clipboard read-back is a verified YouTube video URL; \$clipboard bound")
-                    } else {
-                        run.artifacts.remove("clipboard")
-                        chainReceipt(run, decision.action, false,
-                            "clipboard is not a verified YouTube video URL (slug/invented link rejected); retry copy via Share, never paste unverified")
                     }
-                } else if (clip != null && (expected.isBlank() || clip.contains(expected, true))) {
-                    run.artifacts["clipboard"] = clip
-                    chainReceipt(run, decision.action, true, "clipboard contains expected text; \$clipboard bound")
-                } else chainReceipt(run, decision.action, false,
-                    "clipboard read-back empty/mismatch (Android may restrict background clipboard reads); retry copy")
+                    !wantsYoutube && clip != null &&
+                        (expected.isBlank() || clip.contains(expected, true)) -> {
+                        run.artifacts["clipboard"] = clip
+                        chainReceipt(run, decision.action, true, "clipboard contains expected text; \$clipboard bound")
+                    }
+                    else -> {
+                        run.artifacts.remove("clipboard")
+                        val reason = ChainVerification.clipboardFailureReason(clip, expected)
+                        if (ChainVerification.clipboardVerifyFailures(run.history) >= 1) {
+                            // Copy was already retried once and verify still
+                            // fails: stop honestly instead of looping.
+                            run.history += "verify_clipboard FAILED [$reason]"
+                            diagnostics.record("Direct chain verify_clipboard verified=false $reason (terminal)")
+                            fail(
+                                "I copied the link but couldn't read it back from the clipboard, " +
+                                    "so I stopped instead of guessing — nothing was sent.",
+                            )
+                        } else {
+                            chainReceipt(run, decision.action, false, reason)
+                        }
+                    }
+                }
             }
             "whatsapp_open_chat" -> executeWhatsappOpenChat(run, screen, decision)
             "whatsapp_send" -> executeWhatsappSend(run, screen, decision)
@@ -1568,21 +1629,24 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
 
     private fun finishYoutubeCopy(run: AgentRun, decision: PlannerDecision, attempt: Int) {
         main.postDelayed({
-            val clip = readClipboard()
-            val url = ChainVerification.verifiedYoutubeUrl(clip, decision.target)
-            if (url != null) {
-                run.artifacts["clipboard"] = url
-                chainReceipt(run, "youtube_search", true, "mode=copy_link clipboard read-back is a verified YouTube video URL; \$clipboard bound")
-            } else if (attempt < 1) {
-                // Slug/invented or unreadable clipboard: retry once via
-                // Share -> Copy link. Never bind or paste the unverified text.
-                run.artifacts.remove("clipboard")
-                run.history += "youtube_search copy attempt ${attempt + 1} rejected unverified clipboard; retrying via Share"
-                attemptYoutubeCopy(run, decision, attempt + 1)
-            } else {
-                run.artifacts.remove("clipboard")
-                chainReceipt(run, "youtube_search", false,
-                    "copy tapped but clipboard read-back was not a verified YouTube video URL (slug link rejected); nothing bound, never paste unverified")
+            readClipboardFocused { clip ->
+                val url = ChainVerification.verifiedYoutubeUrl(clip, decision.target)
+                if (url != null) {
+                    run.artifacts["clipboard"] = url
+                    chainReceipt(run, "youtube_search", true, "mode=copy_link clipboard read-back is a verified YouTube video URL; \$clipboard bound")
+                } else if (attempt < 1) {
+                    // Slug/invented or unreadable clipboard: retry once via
+                    // Share -> Copy link. Never bind or paste the unverified text.
+                    run.artifacts.remove("clipboard")
+                    run.history += "youtube_search copy attempt ${attempt + 1} rejected: " +
+                        ChainVerification.clipboardFailureReason(clip, "youtube") + "; retrying via Share"
+                    attemptYoutubeCopy(run, decision, attempt + 1)
+                } else {
+                    run.artifacts.remove("clipboard")
+                    chainReceipt(run, "youtube_search", false,
+                        "copy tapped but " + ChainVerification.clipboardFailureReason(clip, "youtube") +
+                            "; nothing bound, never paste unverified")
+                }
             }
         }, 700L)
     }
@@ -2495,6 +2559,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         private const val ACTION_CHANGE_TIMEOUT_MS = 3_500L
         private const val APP_MINIMUM_SETTLE_MS = 900L
         private const val ACTION_MINIMUM_SETTLE_MS = 350L
+        private const val CLIPBOARD_FOCUS_SETTLE_MS = 350L
         private const val REQUIRED_STABLE_POLLS = 2
         private const val MICROPHONE_HANDOFF_MS = 250L
         private const val RESULT_VISIBILITY_MS = 1_800L

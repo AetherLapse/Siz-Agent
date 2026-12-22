@@ -37,8 +37,13 @@ data class PlannerDecision(
         else -> null
     }
 
-    fun signature(): String = listOf(action, target, app, recipient)
-        .joinToString(":") { it.lowercase().trim() }
+    fun signature(): String =
+        // verify_clipboard with a reworded target ("youtube.com" ->
+        // "youtube.com/watch") is the same step on the same clipboard;
+        // canonicalise it so the loop guard sees the repeat.
+        if (action.equals("verify_clipboard", ignoreCase = true)) "verify_clipboard"
+        else listOf(action, target, app, recipient)
+            .joinToString(":") { it.lowercase().trim() }
 
     fun toDirectAction(): DirectAction? = when (action.lowercase()) {
         "play_media" -> target.takeIf(String::isNotBlank)?.let { DirectAction.PlayMedia(it, app.takeIf(String::isNotBlank)) }

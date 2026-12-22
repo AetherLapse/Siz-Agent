@@ -13,7 +13,12 @@ import java.util.Locale
  */
 internal object ChainVerification {
 
-    private val urlRegex = Regex("""https?://[^\s"'<>]+""", RegexOption.IGNORE_CASE)
+    // Scheme-ful URLs, plus bare YouTube hosts (some share sheets / clipboard
+    // managers strip the scheme: "youtu.be/<id>?si=...").
+    private val urlRegex = Regex(
+        """(?:https?://[^\s"'<>]+|(?:www\.|m\.|music\.)?(?:youtube\.com|youtube-nocookie\.com|youtu\.be)/[^\s"'<>]+)""",
+        RegexOption.IGNORE_CASE,
+    )
     private val videoIdRegex = Regex("[A-Za-z0-9_-]{11}")
     private val slugRegex = Regex("[a-z]+(?:-[a-z]+)+")
 
@@ -21,7 +26,8 @@ internal object ChainVerification {
     fun verifiedYoutubeUrl(text: String?, query: String? = null): String? {
         if (text.isNullOrBlank()) return null
         for (match in urlRegex.findAll(text)) {
-            val candidate = match.value.trimEnd('.', ',', ')', ']', '}', '!', '?')
+            val raw = match.value.trimEnd('.', ',', ')', ']', '}', '!', '?')
+            val candidate = if (raw.contains("://")) raw else "https://$raw"
             val id = YouTubeSearch.linkId(candidate) ?: continue
             if (!videoIdRegex.matches(id)) continue
             if (isSlugId(id, query)) continue
@@ -42,6 +48,55 @@ internal object ChainVerification {
         if (!containsYoutubeUrl(text)) return false
         val verified = verifiedYoutubeUrl(verifiedClipboard) ?: return true
         return verifiedYoutubeUrl(text) != verified
+    }
+
+    /**
+     * Why a clipboard read-back failed verification, stated honestly. An
+     * empty read is NOT a slug link: Android 10+ returns null/empty to apps
+     * without window focus, and Siz's overlay is FLAG_NOT_FOCUSABLE while
+     * awake — the "Copied" snackbar showed, yet verify blamed a slug and
+     * the planner looped on verify_clipboard. Keep the causes distinct so
+     * the receipt (and the planner) reacts to the real one.
+     */
+    fun clipboardFailureReason(clip: String?, expected: String): String = when {
+        clip.isNullOrBlank() ->
+            "clipboard read-back empty/unreadable (Android focus restriction); " +
+                "retry copy via Share once, then verify once; do not repeat verify_clipboard without copying again"
+        containsYoutubeUrl(clip) ->
+            "clipboard is not a verified YouTube video URL (slug/invented link rejected); " +
+                "retry copy via Share once, then verify once; never paste unverified"
+        else ->
+            "clipboard read-back mismatch for \"$expected\"; retry copy once, then verify once"
+    }
+
+    /** How many verify_clipboard failures this run has already recorded. */
+    fun clipboardVerifyFailures(history: List<String>): Int =
+        history.count { it.startsWith("verify_clipboard FAILED") }
+
+    /**
+     * True when the planner wants to verify again after a failure without
+     * any intervening copy step. Re-verifying an unchanged clipboard can
+     * never pass — that was the turn 6-10 loop. A copy step is a verified
+     * "Copy link"/"Copy" tap or a youtube_search/google_search copy_link.
+     */
+    fun verifyRepeatWithoutCopy(history: List<String>): Boolean {
+        val lastFailure = history.indexOfLast { it.startsWith("verify_clipboard FAILED") }
+        if (lastFailure < 0) return false
+        val copiedSince = history.drop(lastFailure + 1).any { entry ->
+            val e = entry.lowercase(Locale.ROOT)
+            (e.contains("copy link") || e.contains("copy_link") || e.contains("tap \"copy\"")) &&
+                e.contains("verified")
+        }
+        return !copiedSince
+    }
+
+    /** "find paper rings on YouTube and send..." -> "paper rings", for one auto copy-retry. */
+    fun youtubeQueryFromGoal(goal: String): String? {
+        val m = Regex(
+            """\b(?:find|search(?:\s+for)?|play|open)\s+(.+?)\s+on\s+youtube\b""",
+            RegexOption.IGNORE_CASE,
+        ).find(goal) ?: return null
+        return m.groupValues[1].trim().trim('"', '\'').takeIf(String::isNotBlank)
     }
 
     private fun isSlugId(id: String, query: String?): Boolean {

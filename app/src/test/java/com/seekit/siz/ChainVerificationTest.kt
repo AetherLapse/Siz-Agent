@@ -26,6 +26,66 @@ class ChainVerificationTest {
         )
     }
 
+    @Test fun acceptsRealShareFormats() {
+        val id = "WVkbcrOlxl8"
+        for (clip in listOf(
+            "https://youtu.be/$id?si=AbC123xYz",
+            "youtu.be/$id?si=AbC123xYz",
+            "https://www.youtube.com/watch?v=$id&si=AbC123xYz",
+            "https://youtube.com/watch?si=AbC123xYz&v=$id",
+            "https://m.youtube.com/watch?v=$id",
+            "https://music.youtube.com/watch?v=$id&si=AbC123xYz",
+            "https://www.youtube.com/shorts/$id?si=AbC123xYz",
+            "https://www.youtube-nocookie.com/embed/$id",
+            "Paper Rings https://youtu.be/$id?si=AbC123xYz",
+        )) {
+            assertEquals(clip, "https://youtu.be/$id", ChainVerification.verifiedYoutubeUrl(clip, "paper rings"))
+        }
+        // Slug stays rejected in every format.
+        assertNull(ChainVerification.verifiedYoutubeUrl("youtu.be/paper-rings?si=AbC123xYz", "paper rings"))
+    }
+
+    @Test fun emptyClipboardIsNotSlugFailure() {
+        // "Copied" snackbar + empty read = focus restriction, not a slug.
+        assertTrue(ChainVerification.clipboardFailureReason(null, "youtube.com").contains("empty/unreadable"))
+        assertTrue(ChainVerification.clipboardFailureReason("", "youtube.com").contains("empty/unreadable"))
+        assertTrue(
+            ChainVerification.clipboardFailureReason("https://youtu.be/paper-rings", "youtube")
+                .contains("slug/invented"),
+        )
+    }
+
+    @Test fun verifyRepeatWithoutCopyDetected() {
+        val failed = listOf("verify_clipboard FAILED [clipboard read-back empty/unreadable]")
+        assertTrue(ChainVerification.verifyRepeatWithoutCopy(failed))
+        assertEquals(1, ChainVerification.clipboardVerifyFailures(failed))
+        // A verified Copy link tap since the failure allows one more verify.
+        assertFalse(
+            ChainVerification.verifyRepeatWithoutCopy(
+                failed + "tap Copy link [VERIFIED: tap \"Copy link\" changed the screen]",
+            ),
+        )
+        assertFalse(ChainVerification.verifyRepeatWithoutCopy(listOf("youtube_search VERIFIED [copy]")))
+    }
+
+    @Test fun youtubeQueryFromGoalParsed() {
+        assertEquals(
+            "paper rings",
+            ChainVerification.youtubeQueryFromGoal(
+                "find paper rings on YouTube and send the link to Krishna Raj on WhatsApp",
+            ),
+        )
+        assertNull(ChainVerification.youtubeQueryFromGoal("send the link to Krishna Raj"))
+    }
+
+    @Test fun verifySignatureCanonical() {
+        // Reworded verify targets are the same step for the loop guard.
+        assertEquals(
+            PlannerDecision("verify_clipboard", target = "youtube.com").signature(),
+            PlannerDecision("verify_clipboard", target = "youtube.com/watch").signature(),
+        )
+    }
+
     @Test fun unverifiedYoutubeTextBlocked() {
         assertTrue(ChainVerification.hasUnverifiedYoutubeUrl("https://youtu.be/paper-rings", null))
         assertTrue(
