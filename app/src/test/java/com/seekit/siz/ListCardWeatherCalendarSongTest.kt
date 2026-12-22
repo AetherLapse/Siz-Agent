@@ -79,6 +79,13 @@ class ListCardWeatherCalendarSongTest {
         assertEquals(CalendarRange.TODAY, CalendarReadRequest.parse("What's on my calendar today?"))
         assertEquals(CalendarRange.TOMORROW, CalendarReadRequest.parse("show my schedule tomorrow"))
         assertEquals(CalendarRange.WEEK, CalendarReadRequest.parse("what events do I have this week"))
+        assertEquals(CalendarRange.TOMORROW, CalendarReadRequest.parse("do I have anything plan for tomorrow"))
+        assertEquals(CalendarRange.TOMORROW, CalendarReadRequest.parse("do I have anything planned tomorrow?"))
+        assertEquals(CalendarRange.TODAY, CalendarReadRequest.parse("anything planned today"))
+        assertEquals(CalendarRange.TOMORROW, CalendarReadRequest.parse("what are my plans tomorrow"))
+        assertEquals(CalendarRange.TOMORROW, CalendarReadRequest.parse("am I free tomorrow"))
+        assertNull(CalendarReadRequest.parse("plan a trip tomorrow"))
+        assertNull(CalendarReadRequest.parse("do I have anything to eat"))
         assertNull(CalendarReadRequest.parse("add lunch to my calendar tomorrow"))
         assertNull(CalendarReadRequest.parse("play Raabta"))
 

@@ -1702,8 +1702,10 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         controller: MediaController? = null,
         onMissing: (() -> Unit)? = null,
         triedResultTap: Boolean = false,
+        tapAttempts: Int = 0,
+        graceMs: Long = MediaVerification.AUDIO_GRACE_MS,
     ) {
-        val deadline = SystemClock.elapsedRealtime() + MediaVerification.AUDIO_GRACE_MS
+        val deadline = SystemClock.elapsedRealtime() + graceMs
         val token = epoch.current()
         overlay?.showProgress("Checking playback", append = true)
         executor.execute {
@@ -1740,11 +1742,27 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                             overlay?.showProgress("Opening the top result", append = true)
                             verifyPlayback(
                                 launch.copy(launched = true), controller, onMissing,
-                                triedResultTap = true,
+                                triedResultTap = true, tapAttempts = tapAttempts,
                             )
                             return@post
                         }
-                        MediaResultAction.NO_SAFE_MATCH, null -> Unit // fall through to outcome below
+                        MediaResultAction.NO_SAFE_MATCH, null -> {
+                            // Spotify search results often render after the first check.
+                            // Retry the verified result tap a few times before asking the user.
+                            if (tapAttempts < 3) {
+                                diagnostics.record("Media result not ready; retry ${tapAttempts + 1}")
+                                main.postDelayed({
+                                    if (awake && epoch.accepts(token)) {
+                                        verifyPlayback(
+                                            launch, controller, onMissing,
+                                            triedResultTap = false, tapAttempts = tapAttempts + 1,
+                                            graceMs = 900L,
+                                        )
+                                    }
+                                }, 900L)
+                                return@post
+                            }
+                        }
                     }
                 }
                 when (outcome) {

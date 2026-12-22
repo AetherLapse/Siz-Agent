@@ -32,6 +32,13 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- Discover music apps' media-browser services / play-from-search handlers (Android 11+ visibility). -->
+        <intent>
+            <action android:name="android.media.browse.MediaBrowserService" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+        </intent>
     </queries>
 
     <!-- Local model servers may use HTTP. ModelEndpoint restricts it to literal private or loopback hosts. -->

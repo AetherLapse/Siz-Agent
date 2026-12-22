@@ -19,7 +19,13 @@ internal object CalendarReadRequest {
     private val readPattern = Regex(
         "\\b(what'?s|what is|what|show|list|check|any|do i have)\\b[^.?!]*\\b(calendar|schedule|events?|meetings?)\\b" +
             "|\\b(calendar|schedule)\\b[^.?!]*\\b(today|tomorrow|this week|week)\\b" +
-            "|\\bmy (calendar|schedule|events?)\\b",
+            "|\\bmy (calendar|schedule|events?)\\b" +
+            // "do I have anything plan(ned) for tomorrow" — no calendar noun, still a calendar read.
+            "|\\b(do i have|have i got|is there|are there)\\b[^.?!]*\\b(anything|something|any|plans?|planned|events?|meetings?)\\b[^.?!]*\\b(today|tomorrow|this week)\\b" +
+            "|\\b(anything|something)\\b[^.?!]*\\b(planned|on)\\b[^.?!]*\\b(today|tomorrow|this week)\\b" +
+            "|\\b(what'?s|what is|what are|show|list|check)\\b[^.?!]*\\b(my plans?|planned)\\b[^.?!]*\\b(today|tomorrow|this week)\\b" +
+            "|\\bmy plans?\\b[^.?!]*\\b(today|tomorrow|this week)\\b" +
+            "|\\bam i (free|busy)\\b[^.?!]*\\b(today|tomorrow|this week)\\b",
         RegexOption.IGNORE_CASE,
     )
     private val createPattern = Regex(
