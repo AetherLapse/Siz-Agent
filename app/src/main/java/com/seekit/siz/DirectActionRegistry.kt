@@ -708,7 +708,8 @@ object DirectActionRegistry {
             return s
         }
         val exposed = exposedEntries
-        val detailed = exposed.sortedByDescending(::score).take(maxDetailed)
+        val detailed = exposed.map { it to score(it) }
+            .sortedByDescending { it.second }.take(maxDetailed).map { it.first }
         val detailedNames = detailed.map { it.name }.toSet()
         val rest = exposed.filter { it.name !in detailedNames }
             .flatMap { it.plannerNames }.sorted()

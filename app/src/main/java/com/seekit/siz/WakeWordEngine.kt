@@ -153,7 +153,8 @@ class WakeWordEngine(
             while (running && !released) {
                 val count = recorder.read(pcm, 0, pcm.size)
                 if (count <= 0) {
-                    if (running) Thread.yield()
+                    // Back off on device errors instead of busy-spinning.
+                    if (running) runCatching { Thread.sleep(20) }
                     continue
                 }
                 // Prefs lookup 1x/s, not 10x/s: a phrase change taking up

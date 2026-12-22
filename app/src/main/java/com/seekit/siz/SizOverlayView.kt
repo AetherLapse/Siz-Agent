@@ -119,6 +119,9 @@ class SizOverlayView(
             setPaddingRelative(contentPadding / 2, 0, contentPadding / 2, 0)
         }
         header.addView(status, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        // The pill is attached while idle: a perpetual 20fps beam redraw
+        // is pure battery cost. Static button in the overlay.
+        toggle.animateBeam = false
         toggle.text = "Pause"
         toggle.textSize = 12f
         toggle.minimumHeight = dp(48f).toInt()

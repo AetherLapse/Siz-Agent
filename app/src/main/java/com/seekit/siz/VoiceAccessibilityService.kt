@@ -27,6 +27,9 @@ class VoiceAccessibilityService : AccessibilityService() {
         val top: Int,
         val area: Int,
     )
+    // Compiled once: normalize() runs per node label in every tree walk.
+    private val nonWordOrSpace = Regex("[^\\p{L}\\p{N} ]")
+    private val whitespace = Regex("\\s+")
     @Volatile private var contentRevision = 0L
     private var cachedSnapshotRevision = -1L
     private var cachedSnapshotAt = 0L
@@ -603,7 +606,7 @@ class VoiceAccessibilityService : AccessibilityService() {
     }
 
     private fun normalize(value: String): String = value.lowercase(Locale.getDefault())
-        .replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()
+        .replace(nonWordOrSpace, " ").replace(whitespace, " ").trim()
 
     private fun queryVariants(query: String): List<Pair<String, Int>> {
         val variants = mutableListOf(query to 0)
@@ -628,6 +631,8 @@ class VoiceAccessibilityService : AccessibilityService() {
         val l = label.split(' ').toSet()
         val intersection = q.intersect(l).size
         if (intersection > 0) return 45 + (35 * intersection / max(q.size, l.size))
+        // Similarity >= .67 is impossible when lengths differ by >33%.
+        if (minOf(query.length, label.length) * 3 < max(query.length, label.length) * 2) return 0
         val distance = levenshtein(query, label)
         val similarity = 1f - distance.toFloat() / max(query.length, label.length)
         return if (similarity >= .67f) (similarity * 60).toInt() else 0

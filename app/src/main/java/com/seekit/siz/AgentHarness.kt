@@ -139,8 +139,16 @@ data class AgentJob(
 
 class AgentJobs {
     private val jobs = linkedMapOf<String, AgentJob>()
-    @Synchronized fun start(id: String, title: String): AgentJob =
-        AgentJob(id, title).also { jobs[id] = it }
+    @Synchronized fun start(id: String, title: String): AgentJob {
+        val job = AgentJob(id, title)
+        jobs[id] = job
+        // Bound retention: drop oldest finished jobs beyond the cap.
+        while (jobs.size > MAX_JOBS) {
+            val oldestFinished = jobs.entries.firstOrNull { it.value.status != "running" } ?: break
+            jobs.remove(oldestFinished.key)
+        }
+        return job
+    }
     @Synchronized fun update(id: String, progress: Int, detail: String = "") {
         jobs[id]?.let { it.progress = progress.coerceIn(0, 100); if (detail.isNotBlank()) it.detail = detail }
     }
@@ -153,6 +161,8 @@ class AgentJobs {
     }
     @Synchronized fun recent(limit: Int = 5): List<AgentJob> = jobs.values.toList().takeLast(limit)
     @Synchronized fun running(): List<AgentJob> = jobs.values.filter { it.status == "running" }
+
+    private companion object { const val MAX_JOBS = 50 }
 }
 
 /**
@@ -239,10 +249,11 @@ object AgentContext {
             if (label.contains("[disabled]")) s -= 2
             return s
         }
+        // Score once per label; a comparator would re-tokenize per comparison.
         val ranked = labels.withIndex()
-            .sortedWith(compareByDescending<IndexedValue<String>> { score(it.value) }
-                .thenBy { it.index })
-            .map { it.value }
+            .map { it.value to score(it.value) }
+            .sortedByDescending { it.second }
+            .map { it.first }
         val out = StringBuilder()
         header.forEach { out.appendLine(redact(it).take(200)) }
         out.appendLine("Controls ([tap]=actionable, [edit]=editable, [focused]/[checked]/[selected]/[disabled] state):")

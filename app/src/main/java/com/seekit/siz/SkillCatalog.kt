@@ -62,20 +62,32 @@ object SkillCatalog {
         }
     }
 
+    private val whitespace = Regex("""\s+""")
+    private val wordPattern = Regex("[a-z0-9]+")
+    // Skill text is constant: precompute search text + token sets once
+    // instead of regex-scanning ~146 skills on every planner turn.
+    private val searchText: List<String> by lazy {
+        all.map { "${it.category} ${it.title} ${it.example}" }
+    }
+    private val skillWords: List<Set<String>> by lazy {
+        all.map { skill ->
+            wordPattern.findAll("${skill.title} ${skill.example}".lowercase(Locale.ROOT))
+                .map { it.value }.toSet()
+        }
+    }
+
     fun search(query: String): List<SizSkill> {
-        val words = query.trim().split(Regex("""\s+"""))
-        return all.filter { skill ->
-            val text = "${skill.category} ${skill.title} ${skill.example}"
-            words.all { text.contains(it, ignoreCase = true) }
+        val words = query.trim().split(whitespace)
+        return all.filterIndexed { index, _ ->
+            words.all { searchText[index].contains(it, ignoreCase = true) }
         }
     }
 
     fun shortlist(goal: String, limit: Int = 8): List<SizSkill> {
-        val tokens = Regex("[a-z0-9]+").findAll(goal.lowercase(Locale.ROOT))
+        val tokens = wordPattern.findAll(goal.lowercase(Locale.ROOT))
             .map { it.value }.filter { it.length > 2 }.toSet()
-        return all.map { skill ->
-            val words = Regex("[a-z0-9]+").findAll("${skill.title} ${skill.example}".lowercase(Locale.ROOT)).map { it.value }.toSet()
-            skill to tokens.count(words::contains)
+        return all.mapIndexed { index, skill ->
+            skill to tokens.count(skillWords[index]::contains)
         }.filter { it.second > 0 }.sortedByDescending { it.second }.take(limit.coerceIn(0, 8)).map { it.first }
     }
 
