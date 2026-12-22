@@ -263,6 +263,21 @@ object DirectActionRegistry {
             description = "Put text in the open WhatsApp chat and stop for confirmation before sending",
         ),
 
+        entry(
+            name = "create_artifact",
+            params = listOf(
+                param("title", description = "artifact title / file name"),
+                param("content", description = "full text content you composed"),
+                param("format", required = false, type = ParamType.ENUM,
+                    allowed = listOf("md", "txt", "html", "csv", "json", "ics")),
+            ),
+            precondition = "Content is composed and non-blank; no app needs to be open",
+            postcondition = "A file exists in Siz's workspace and its name is bound to \$artifact",
+            verify = "File written and read back with non-zero size; progress shown as a background job",
+            produces = listOf(ProducedVariable("artifact")),
+            description = "Create a document/note/draft file in Siz's workspace (background job with progress)",
+        ),
+
         // ---- screen steps (VoiceCommand / planner) ---------------------------
         entry("open_app", "App is installed", "App is foreground",
             "Foreground package matches the app",
@@ -655,6 +670,67 @@ object DirectActionRegistry {
      * planner prompt instead of a hand-maintained action list, so prompt and registry
      * cannot drift.
      */
+    /**
+     * Relevance-filtered catalogue for one goal/screen: detailed lines for
+     * core + goal-matching tools, names only for the rest. Same registry,
+     * far fewer tokens per turn, and the model still knows every tool exists.
+     */
+    fun plannerCatalogFor(goal: String, screenPackage: String = "", maxDetailed: Int = 20): String {
+        val core = setOf(
+            "open_app", "tap", "type_text", "submit", "scroll_down", "scroll_up",
+            "back", "home", "verify_clipboard", "create_artifact",
+        )
+        val goalTokens = AgentContext.tokens(goal + " " + screenPackage.replace('.', ' '))
+        fun score(entry: RegistryEntry): Int {
+            if (entry.name in core) return 100
+            val hay = AgentContext.tokens(
+                entry.name.replace('_', ' ') + " " + entry.description + " " +
+                    entry.params.joinToString(" ") { it.name + " " + it.description })
+            var s = hay.intersect(goalTokens).size * 10
+            if (screenPackage.contains("whatsapp") && entry.name.startsWith("whatsapp")) s += 50
+            if (screenPackage.contains("youtube") && entry.name.startsWith("youtube")) s += 50
+            if (entry.confirmation == Confirmation.STOP_BEFORE_COMMIT) s += 1
+            return s
+        }
+        val exposed = entries.filter { it.plannerNames.isNotEmpty() }
+        val detailed = exposed.sortedByDescending(::score).take(maxDetailed)
+        val detailedNames = detailed.map { it.name }.toSet()
+        val rest = exposed.filter { it.name !in detailedNames }
+            .flatMap { it.plannerNames }.sorted()
+        return buildString {
+            appendLine("Compose chains using ONLY these actions. Args may reference \$variables bound by earlier steps.")
+            appendLine("Detailed tools for this goal:")
+            for (entry in detailed) appendLine(catalogLine(entry))
+            if (rest.isNotEmpty()) {
+                appendLine("Other available actions (names only; use when clearly needed): ${rest.joinToString(", ")}")
+            }
+            append("Control verbs (not actions): ${plannerControlActions.joinToString(", ")}.")
+        }
+    }
+
+    private fun catalogLine(entry: RegistryEntry): String = buildString {
+        val params = entry.params.joinToString(", ") { param ->
+            val type = when (param.type) {
+                ParamType.ENUM -> param.allowedValues.joinToString("|")
+                else -> param.type.name.lowercase()
+            }
+            "${param.name}: $type" + if (param.required) "" else " (optional)"
+        }
+        append("- ${entry.name}($params)")
+        if (entry.description.isNotBlank()) append(" — ${entry.description}")
+        for (produced in entry.produces) {
+            append(" [produces \$${produced.name}")
+            if (produced.whenParams.isNotEmpty()) {
+                append(" when " + produced.whenParams.entries.joinToString { "${it.key}=${it.value}" })
+            }
+            append("]")
+        }
+        if (entry.confirmation == Confirmation.STOP_BEFORE_COMMIT) {
+            append(" [stops for user confirmation before committing]")
+        }
+        append(" [verify: ${entry.verify.take(120)}]")
+    }
+
     fun plannerCatalog(): String = buildString {
         appendLine("Compose chains using ONLY these actions. Args may reference \$variables bound by earlier steps.")
         for (entry in entries) {

@@ -47,13 +47,17 @@ internal class PlannerLoopGuard(
     }
 }
 
+/** Strips observation state tags ([tap][edit][focused]...) from a snapshot label. */
+internal fun stripSnapshotTags(label: String): String =
+    label.replace(Regex("""^(\[(tap|edit|focused|checked|selected|disabled|scroll)\])+\s*"""), "")
+
 internal object MediaUiHeuristics {
     // Visible Pause control is stronger evidence than merely opening a player page.
     private val playbackLabels = setOf("pause", "pause video", "pause playback", "pause music")
 
     fun hasPlaybackEvidence(snapshot: String): Boolean {
         return snapshot.lineSequence().any { line ->
-            line.trim().removePrefix("- ").removePrefix("[tap] ")
+            stripSnapshotTags(line.trim().removePrefix("- "))
                 .lowercase(Locale.ROOT) in playbackLabels
         }
     }
@@ -255,7 +259,7 @@ internal object ActionReceipts {
     fun labels(snapshot: String): Set<String> = snapshot.lineSequence()
         .map(String::trim)
         .filter { it.startsWith("- ") }
-        .map { it.removePrefix("- ").removePrefix("[tap] ").trim() }
+        .map { stripSnapshotTags(it.removePrefix("- ")).trim() }
         .filter(String::isNotBlank)
         .toSet()
 

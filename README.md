@@ -113,6 +113,12 @@ Local commands are the fast path. Anything beyond them goes to the planner, whic
 
 If she can see it on screen, she can usually operate it. That is the part a fixed command list cannot describe.
 
+Under the hood she runs a harness loop — plan → act → observe → verify → replan — with a tool
+registry, structured receipts (VERIFIED/FAILED, never "attempted = done"), session + persistent
+memory, and a budgeted, redacted observation of the screen/device each turn. She also has a
+workspace: composed docs/notes are written as background jobs with progress (`create_artifact`)
+instead of forcing an editor app open.
+
 ## Install
 
 > **Upgrading from the GitHub v0.9.54-beta APK to v0.9.55-beta** requires a clean install

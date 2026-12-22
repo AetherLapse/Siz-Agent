@@ -228,7 +228,7 @@ class DirectActionRegistryTest {
         )
         assertTrue(DirectActionRegistry.plannerAllowedNames.containsAll(legacyAllowed))
         assertEquals(
-            legacyAllowed + setOf("youtube_search", "verify_clipboard", "whatsapp_open_chat", "whatsapp_send"),
+            legacyAllowed + setOf("youtube_search", "google_search", "verify_clipboard", "whatsapp_open_chat", "whatsapp_send", "create_artifact"),
             DirectActionRegistry.plannerAllowedNames,
         )
     }

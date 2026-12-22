@@ -124,9 +124,22 @@ class VoiceAccessibilityService : AccessibilityService() {
         walk(root) { node ->
             if (!node.isVisibleToUser || node.isPassword) return@walk true
             val actionable = node.isClickable || node.isLongClickable || clickableAncestor(node) != null
+            // State tags make the observation harness-grade: the planner can
+            // tell an editable/focused/checked/disabled control from a label
+            // instead of guessing (and tapping the search field to submit).
+            val tags = buildString {
+                if (actionable) append("[tap]")
+                if (node.isEditable) append("[edit]")
+                if (node.isFocused) append("[focused]")
+                if (node.isCheckable && node.isChecked) append("[checked]")
+                if (node.isSelected) append("[selected]")
+                if (!node.isEnabled) append("[disabled]")
+                if (node.isScrollable) append("[scroll]")
+                if (isNotEmpty()) append(' ')
+            }
             semanticMetadata(node).forEach { value ->
                 value.trim().takeIf(String::isNotBlank)?.let {
-                    values += if (actionable) "[tap] $it" else it
+                    values += tags + it
                 }
             }
             if (values.size >= limit) return@walk false
@@ -144,8 +157,21 @@ class VoiceAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow
         val packageName = root?.packageName?.toString().orEmpty().ifBlank { "unknown" }
         val controls = collectVisibleControls(root, limit)
+        val windowTitle = if (Build.VERSION.SDK_INT >= 28) root?.paneTitle?.toString()?.trim() else null
+        val focused = root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?.takeIf { it.isEditable && !it.isPassword }
         return buildString {
             appendLine("Package: $packageName")
+            if (!windowTitle.isNullOrBlank()) appendLine("Window: ${windowTitle.take(120)}")
+            if (focused != null) {
+                val hint = focused.hintText?.toString()?.trim().orEmpty()
+                val text = focused.text?.toString()?.trim().orEmpty()
+                appendLine(
+                    "Focused field:" +
+                        (if (hint.isNotBlank()) " hint=\"${hint.take(80)}\"" else "") +
+                        (if (text.isNotBlank()) " text=\"${text.take(120)}\"" else " (empty)")
+                )
+            }
             appendLine("Visible labels:")
             if (controls.isEmpty()) append("(none exposed to Accessibility)")
             else controls.forEach { appendLine("- ${it.replace('\n', ' ').take(120)}") }

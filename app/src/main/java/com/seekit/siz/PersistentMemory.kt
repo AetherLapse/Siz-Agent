@@ -87,6 +87,13 @@ internal class PersistentMemoryStore(context: Context) {
 
     fun promptBlock(): String = if (enabled) PersistentMemoryLogic.promptBlock(facts()) else ""
 
+    /** Facts relevant to [query] only — token budget + privacy over dumping all memory. */
+    fun relevantFacts(query: String): List<String> =
+        if (enabled) AgentContext.relevantFacts(facts(), query) else emptyList()
+
+    fun promptBlockFor(query: String): String =
+        if (enabled) PersistentMemoryLogic.promptBlock(relevantFacts(query)) else ""
+
     /** Executes a memory command and returns the user-facing reply. */
     fun execute(command: PersistentMemoryLogic.Command): String {
         if (!enabled && command is PersistentMemoryLogic.Command.Remember) {

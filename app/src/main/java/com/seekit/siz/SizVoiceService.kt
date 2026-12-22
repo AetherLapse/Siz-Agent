@@ -63,6 +63,8 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     // Same-session memory survives wake/command cycles (see SessionMemory).
     private val sessionMemory = SessionMemory()
     private val pendingQuestion = PendingQuestion()
+    private val agentJobs = AgentJobs()
+    private val workspace by lazy { SizWorkspace(this) }
     private var lastThreadId: String? = null
     private var lastThreadAt = 0L
     private val reportedRecognitionErrors = mutableSetOf<Int>()
@@ -906,6 +908,8 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         var actionCount: Int = 0,
         var plannerTurns: Int = 0,
         val artifacts: MutableMap<String, String> = mutableMapOf(),
+        val loop: AgentLoop = AgentLoop(goal),
+        var loopSyncedReceipts: Int = 0,
     )
 
     private fun recordEvent(role: Role, text: String) {
@@ -1204,6 +1208,41 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         return true
     }
 
+    /** Compact, privacy-safe device state for planner context (no location/identifiers). */
+    private fun deviceState(): String {
+        val battery = runCatching {
+            getSystemService(android.os.BatteryManager::class.java)
+                ?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        }.getOrNull()?.takeIf { it in 0..100 }
+        val locked = runCatching {
+            getSystemService(KEYGUARD_SERVICE) as? KeyguardManager
+        }.getOrNull()?.isKeyguardLocked == true
+        val time = java.text.SimpleDateFormat("EEE HH:mm", Locale.getDefault())
+            .format(java.util.Date())
+        return listOfNotNull(
+            "time $time",
+            battery?.let { "battery $it%" },
+            if (audioIsPlaying()) "music playing" else "no music playing",
+            if (locked) "screen locked" else "screen unlocked",
+            if (VoiceAccessibilityService.instance != null) "accessibility on" else "accessibility OFF",
+            if (planner.local) "local model" else "cloud planner (BYOK)",
+            agentJobs.running().takeIf { it.isNotEmpty() }
+                ?.let { "jobs running: " + it.joinToString { job -> job.label() } },
+        ).joinToString(", ")
+    }
+
+    /** Sync executor history lines into the structured loop; returns STOP when budgets are spent. */
+    private fun syncLoop(run: AgentRun): LoopDirective {
+        var directive = LoopDirective.CONTINUE
+        while (run.loopSyncedReceipts < run.history.size) {
+            val receipt = AgentReceipt.parse(run.history[run.loopSyncedReceipts])
+            run.loopSyncedReceipts++
+            directive = run.loop.onObserve(receipt)
+            if (directive == LoopDirective.STOP) return directive
+        }
+        return directive
+    }
+
     private fun planNext(run: AgentRun, requestAttempt: Int = 0) {
         if (!awake) return
         val token = epoch.current()
@@ -1220,15 +1259,34 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         // Guarded to after at least one action and not while still editing, so
         // search suggestions are never tapped as if they were results.
         if (requestAttempt == 0 && run.actionCount > 0 && tryAdvanceMediaResult(run)) return
+        if (requestAttempt == 0 && syncLoop(run) == LoopDirective.STOP) {
+            fail("I stopped after repeated failures so I wouldn't get stuck — ${run.loop.summary()}")
+            return
+        }
         if (requestAttempt == 0) run.plannerTurns++
         val screen = VoiceAccessibilityService.instance?.screenSnapshot()
             ?: "Package: unknown\nVisible labels:\n(Accessibility service is unavailable)"
-        diagnostics.record("Planner turn ${run.plannerTurns}; ${screen.take(1_500)}")
+        diagnostics.record("Planner turn ${run.plannerTurns}; loop ${run.loop.summary()}; ${screen.take(1_500)}")
         updateState(VoiceOrbView.State.CONNECTING, "Planning action ${run.actionCount + 1}")
+        overlay?.showProgress(run.loop.onPlan(), append = run.plannerTurns > 1)
         val context = commandContext
         val history = run.history.toList()
+        val pending = pendingQuestion.peek()
+        val agentContext = AgentContext.build(
+            goal = run.goal,
+            screen = screen,
+            history = history,
+            session = context,
+            persistentFacts = PersistentMemoryStore(this).relevantFacts(run.goal),
+            pendingQuestion = pending?.let { "\"${it.question}\" (original: ${it.originalCommand})" }.orEmpty(),
+            deviceState = deviceState(),
+            artifacts = run.artifacts,
+            workspaceFiles = runCatching { workspace.recentNames() }.getOrDefault(emptyList()),
+            recipes = SkillCatalog.contextFor(run.goal),
+            loopSummary = run.loop.summary(),
+        )
         executor.execute {
-            val result = planner.next(run.goal, screen, history, context)
+            val result = planner.next(run.goal, screen, history, context, agentContext)
             main.post {
                 if (!awake || !epoch.accepts(token)) return@post
                 result.fold(
@@ -1251,6 +1309,9 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     }
 
     private fun handlePlannerDecision(run: AgentRun, screen: String, decision: PlannerDecision) {
+        if (decision.action !in setOf("done", "ask_user", "answer")) {
+            overlay?.showProgress(run.loop.onAct(decision.action), append = true)
+        }
         diagnostics.record(
             "Planner chose ${decision.action}" +
                 decision.target.takeIf(String::isNotBlank)?.let { " target=${it.take(180)}" }.orEmpty() +
@@ -1274,12 +1335,14 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                     planNext(run)
                     return
                 }
+                run.loop.onDone()
                 showSessionResponse(decision.message.ifBlank { "Done — the task is complete." }, "SIZ · COMPLETE", Role.ACTION)
                 finishCommandSession()
             }
             "ask_user" -> {
                 if (recoverFromInternalPlannerRefusal(run, decision.message)) return
                 val question = decision.message.ifBlank { "I need more detail before I can continue." }
+                run.loop.onAsk()
                 pendingQuestion.ask(run.goal, question, context = commandContext)
                 showSessionResponse(question, "SIZ · NEEDS INPUT")
                 finishCommandSession()
@@ -1303,6 +1366,9 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                         return
                     }
                     RepeatActionDecision.EXECUTE -> Unit
+                }
+                if (decision.action == "create_artifact") {
+                    executeCreateArtifact(run, decision); return
                 }
                 if (decision.action in DIRECT_CHAIN_ACTIONS) {
                     executeDirectChainStep(run, screen, decision); return
@@ -1349,6 +1415,51 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         return true
     }
 
+
+    /**
+     * Workspace artifact tool: composed content is written as a background
+     * job with progress in the output window, verified by read-back size,
+     * and bound to $artifact for later chain steps.
+     */
+    private fun executeCreateArtifact(run: AgentRun, decision: PlannerDecision) {
+        run.actionCount++; run.internalReplans = 0
+        armSessionWatchdog()
+        val title = decision.target.ifBlank { "Siz document" }
+        val content = decision.message
+        if (content.isBlank()) {
+            run.history += "create_artifact FAILED [no content composed; compose the full text in message, then retry]"
+            planNext(run); return
+        }
+        val jobId = "artifact-${System.currentTimeMillis()}"
+        val job = agentJobs.start(jobId, "Creating $title")
+        overlay?.showProgress(job.label(), append = true)
+        val token = epoch.current()
+        executor.execute {
+            val result = runCatching {
+                agentJobs.update(jobId, 40, "writing")
+                main.post { if (awake && epoch.accepts(token)) overlay?.showProgress(agentJobs.recent(1).first().label(), append = true) }
+                workspace.writeTextArtifact(title, content, decision.app.ifBlank { "md" })
+            }
+            main.post {
+                if (!awake || !epoch.accepts(token)) return@post
+                result.fold(
+                    onSuccess = { artifact ->
+                        agentJobs.finish(jobId, true, artifact.name)
+                        run.artifacts["artifact"] = artifact.name
+                        overlay?.showProgress(agentJobs.recent(1).first().label(), append = true)
+                        recordEvent(Role.ACTION, "Created ${artifact.name} in Siz workspace")
+                        run.history += "create_artifact VERIFIED [file ${artifact.name}, ${artifact.bytes} bytes, read back; \$artifact bound]"
+                        planNext(run)
+                    },
+                    onFailure = { error ->
+                        agentJobs.finish(jobId, false, error.message.orEmpty())
+                        run.history += "create_artifact FAILED [${error.message ?: "write failed"}; choose another title/format or say honestly that it failed]"
+                        planNext(run)
+                    },
+                )
+            }
+        }
+    }
 
     private fun chainReceipt(run: AgentRun, action: String, verified: Boolean, detail: String) {
         run.history += "$action ${if (verified) "VERIFIED" else "FAILED"} [$detail]"

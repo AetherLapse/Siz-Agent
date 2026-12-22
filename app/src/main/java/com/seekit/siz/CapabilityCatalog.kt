@@ -67,7 +67,7 @@ object CapabilityCatalog {
             append(SkillCatalog.all.size).append(" skill recipes (").append(categories)
             append(") across ").append(AppIntentRegistry.profiles.size).append(" known apps.\n")
             append("Planner actions (one per turn): ").append(actions).append(".\n")
-            append("Answers: snippets; live crypto; weather uses Open-Meteo; calendar can be read (opt-in). On-device OCR reads screen/image text; never claim OCR unavailable. Memory: \"remember that...\" persists, list/forget ok. Voice selectable. Chains: registry only, stop before send.\n")
+            append("Answers: snippets; live crypto; weather uses Open-Meteo; calendar can be read (opt-in). On-device OCR; never claim OCR unavailable. Memory persists, list/forget ok. Chains: registry only, stop before send. Workspace: create_artifact docs/notes.\n")
         }
         val text = head + hardLimits
         // Safety net if the lists grow: truncate the head, never the hard limits.
