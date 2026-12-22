@@ -14,7 +14,9 @@ and verifies what actually happened. Say **"Sis"** — or hold the assistant but
   </a>
   <img src="https://img.shields.io/badge/status-beta-orange?style=for-the-badge" alt="Beta">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0+">
-  <img src="https://img.shields.io/badge/license-proprietary-6B7280?style=for-the-badge" alt="License">
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/license-MIT-6B7280?style=for-the-badge" alt="License: MIT">
+  </a>
 </p>
 
 <p align="center">
