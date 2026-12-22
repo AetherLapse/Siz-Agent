@@ -206,6 +206,8 @@ notes from whatever phone you tried Siz on.
 
 ## Credits
 
-Thinking Orbs equations by Libraries.dev (MIT), wake-word inference by
-[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). Full attribution in
-[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+The voice orb is a native Android Canvas port (`VoiceOrbView.kt`) of
+[thinking-orbs](https://github.com/Jakubantalik/thinking-orbs) by
+**Jakub Antalik** ([Libraries.dev](https://libraries.dev/orbs.html), MIT).
+Wake-word inference by [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx).
+Full attribution in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
