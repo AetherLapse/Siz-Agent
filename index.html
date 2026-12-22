@@ -65,11 +65,24 @@
   nav.glass{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:50;
     width:min(1120px,calc(100% - 28px));border-radius:999px;
     display:flex;align-items:center;gap:8px;padding:8px 10px 8px 20px}
-  .wordmark{font-family:Unbounded,sans-serif;font-weight:900;font-size:20px;letter-spacing:.02em;text-decoration:none;display:flex;align-items:center;gap:9px;padding:6px 0}
+  .wordmark{font-family:Unbounded,sans-serif;font-weight:900;font-size:20px;letter-spacing:.02em;text-decoration:none;display:flex;align-items:center;gap:9px;padding:6px 0;flex:none;white-space:nowrap}
   .wordmark img{width:32px;height:32px;display:block;filter:drop-shadow(0 0 8px rgba(255,255,255,.35))}
-  nav .links{display:flex;gap:2px;margin-left:auto}
-  nav .links a{text-decoration:none;color:var(--muted);font-weight:500;padding:10px 14px;border-radius:999px;transition:color .2s,background .2s}
+  nav .links{display:flex;gap:2px;margin-left:auto;flex:none}
+  nav .links a{text-decoration:none;color:var(--muted);font-weight:500;padding:10px 14px;border-radius:999px;transition:color .2s,background .2s;white-space:nowrap}
   nav .links a:hover{color:#fff;background:rgba(255,255,255,.08)}
+  .menu-btn{display:none;width:42px;height:42px;flex:none;border-radius:50%;border:1px solid var(--glass-line);
+    background:rgba(255,255,255,.07);flex-direction:column;align-items:center;justify-content:center;padding:0}
+  .menu-btn span{display:block;width:17px;height:2px;border-radius:2px;background:#fff;transition:transform .25s ease,opacity .2s ease}
+  .menu-btn span+span{margin-top:5px}
+  nav.open .menu-btn span:first-child{transform:translateY(3.5px) rotate(45deg)}
+  nav.open .menu-btn span:last-child{transform:translateY(-3.5px) rotate(-45deg)}
+  .mobile-links{display:none;position:absolute;top:calc(100% + 10px);left:0;right:0;z-index:2;
+    flex-direction:column;gap:2px;padding:10px;border-radius:26px;
+    background:#100d0d;border:1px solid var(--glass-line);
+    backdrop-filter:blur(20px) saturate(160%);-webkit-backdrop-filter:blur(20px) saturate(160%);
+    box-shadow:0 30px 70px rgba(0,0,0,.6)}
+  .mobile-links a{text-decoration:none;color:#e7e2de;font-weight:500;padding:13px 16px;border-radius:16px;white-space:nowrap}
+  .mobile-links a:hover,.mobile-links a:active{background:rgba(255,255,255,.08);color:#fff}
   .btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;text-decoration:none;
     font-weight:700;border-radius:999px;padding:13px 24px;border:1px solid transparent;transition:transform .18s,box-shadow .18s,background .18s}
   .btn-red{background:linear-gradient(180deg,#ff4638,var(--red-deep));color:#fff;
@@ -79,7 +92,7 @@
     backdrop-filter:blur(14px) saturate(160%);-webkit-backdrop-filter:blur(14px) saturate(160%);
     box-shadow:inset 0 1px 0 rgba(255,255,255,.2)}
   .btn-glass:hover{background:rgba(255,255,255,.13);transform:translateY(-2px)}
-  nav .btn{padding:10px 20px;margin-left:6px}
+  nav .btn{padding:10px 20px;margin-left:6px;flex:none;white-space:nowrap}
 
   /* ---------- hero ---------- */
   header{padding:158px 0 70px;position:relative;overflow-x:clip}
@@ -378,12 +391,18 @@
     display:grid;place-items:center;backdrop-filter:blur(10px)}
   dialog.lightbox .close:hover{background:rgba(255,42,31,.9)}
 
+  /* five links + logo + CTA need ~1100px; below that (incl. phone desktop
+     mode ~980px) collapse to logo + hamburger + CTA, never wrap */
+  @media (max-width:1100px){
+    nav .links{display:none}
+    .menu-btn{display:flex;margin-left:auto}
+    nav .btn{margin-left:2px}
+    nav.open .mobile-links{display:flex}
+  }
   @media (max-width:900px){
     .hero-grid{grid-template-columns:1fr;gap:52px}
     .grid3{grid-template-columns:1fr}
     .grid2,.honest{grid-template-columns:1fr}
-    nav .links{display:none}
-    nav .btn{margin-left:auto}
     header{padding-top:126px}
     .ghost{top:96px}
     section{padding-top:64px}
@@ -394,6 +413,11 @@
     .shot:nth-child(even){margin-top:30px}
   }
   @media (max-width:520px){
+    nav.glass{gap:6px;padding:7px 8px 7px 14px}
+    .wordmark{font-size:17px;gap:7px}
+    .wordmark img{width:26px;height:26px}
+    nav .btn{padding:9px 15px;font-size:15px}
+    .menu-btn{width:38px;height:38px}
     .shots{gap:14px}
     .shot-frame{padding:5px;border-radius:28px}
     .shot-frame img{border-radius:23px}
@@ -449,7 +473,17 @@
     <a href="#byok">No subscription</a>
     <a href="#status">Honest status</a>
   </div>
+  <button class="menu-btn" id="menu-btn" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="mobile-links">
+    <span></span><span></span>
+  </button>
   <a class="btn btn-red" href="https://github.com/AetherLapse/Siz-Agent/releases">Get the APK</a>
+  <div class="mobile-links" id="mobile-links">
+    <a href="#how">How she works</a>
+    <a href="#commands">Commands</a>
+    <a href="#screenshots">Screenshots</a>
+    <a href="#byok">No subscription</a>
+    <a href="#status">Honest status</a>
+  </div>
 </nav>
 
 <div class="wrap" id="top">
@@ -1096,6 +1130,26 @@ THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR I
       });
     });
   }
+
+  /* ============ mobile / desktop-mode nav menu ============ */
+  var menuBtn = document.getElementById("menu-btn");
+  function setMenu(open){
+    nav.classList.toggle("open", open);
+    menuBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    menuBtn.setAttribute("aria-label", open ? "Close menu" : "Open menu");
+  }
+  menuBtn.addEventListener("click", function(){
+    setMenu(!nav.classList.contains("open"));
+  });
+  document.querySelectorAll(".mobile-links a").forEach(function(a){
+    a.addEventListener("click", function(){ setMenu(false); });
+  });
+  document.addEventListener("keydown", function(e){
+    if (e.key === "Escape") setMenu(false);
+  });
+  window.addEventListener("resize", function(){
+    if (window.innerWidth > 1100) setMenu(false);
+  });
 
   /* ============ screenshot lightbox ============ */
   var lightbox = document.getElementById("lightbox"),
