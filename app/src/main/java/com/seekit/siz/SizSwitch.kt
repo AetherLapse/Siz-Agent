@@ -79,6 +79,8 @@ open class SizSwitch @JvmOverloads constructor(context: Context, attrs: Attribut
     private val thumb = ThumbDrawable(density)
     private var fraction = 0f
     private var animator: ValueAnimator? = null
+    // Guards overrides the superclass constructor may call before init runs.
+    private var ready = false
 
     init {
         trackDrawable = track
@@ -94,13 +96,14 @@ open class SizSwitch @JvmOverloads constructor(context: Context, attrs: Attribut
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         fraction = if (isChecked) 1f else 0f
         applyStyle()
+        ready = true
     }
 
     override fun setChecked(checked: Boolean) {
         val changed = isChecked != checked
         super.setChecked(checked)
         // The superclass constructor can call this before our fields exist.
-        if (!changed || !::track.isInitialized) return
+        if (!changed || !ready) return
         animateTo(if (checked) 1f else 0f)
     }
 
@@ -116,13 +119,13 @@ open class SizSwitch @JvmOverloads constructor(context: Context, attrs: Attribut
         animator?.cancel()
         animator = null
         fraction = if (isChecked) 1f else 0f
-        if (::track.isInitialized) applyStyle()
+        if (ready) applyStyle()
         super.onDetachedFromWindow()
     }
 
     override fun drawableStateChanged() {
         super.drawableStateChanged()
-        if (!::track.isInitialized) return
+        if (!ready) return
         val alpha = if (isEnabled) 255 else 102
         track.alpha = alpha
         thumb.alpha = alpha

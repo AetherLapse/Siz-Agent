@@ -106,7 +106,7 @@ class PlannerClient(private val context: Context) {
             .put("stream", false)
             .put("temperature", 0.1)
             .put("messages", JSONArray()
-                .put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT + "\n\n" + CapabilityCatalog.block() + PersistentMemoryStore(context).promptBlock()))
+                .put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT + "\n\n" + CapabilityCatalog.block() + PersistentMemoryStore(this.context).promptBlock()))
                 .put(JSONObject().put("role", "user").put("content", userState)))
         if (profile.deepSeek) {
             body.put("thinking", JSONObject().put("type", "disabled"))
@@ -142,7 +142,7 @@ class PlannerClient(private val context: Context) {
         val profile = settings.current()
         complete(
             profile,
-            system = (if (profile.local) LOCAL_PROMPT else ANSWER_PROMPT) + PersistentMemoryStore(context).promptBlock(),
+            system = (if (profile.local) LOCAL_PROMPT else ANSWER_PROMPT) + PersistentMemoryStore(this.context).promptBlock(),
             user = buildString {
                 if (context.isNotBlank()) append("CONVERSATION SO FAR:\n").append(context).append("\n\n")
                 append("QUESTION: ").append(question).append("\n\nSOURCES:\n").append(sources)
@@ -158,7 +158,7 @@ class PlannerClient(private val context: Context) {
     fun chat(question: String, context: String = ""): Result<String> = runCatching {
         complete(
             settings.current(),
-            system = CapabilityCatalog.chatSystemPrompt() + PersistentMemoryStore(context).promptBlock(),
+            system = CapabilityCatalog.chatSystemPrompt() + PersistentMemoryStore(this.context).promptBlock(),
             user = buildString {
                 if (context.isNotBlank()) append("CONVERSATION SO FAR:\n").append(context).append("\n\n")
                 append(question)
