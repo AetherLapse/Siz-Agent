@@ -114,7 +114,8 @@ sealed interface ChainValidation {
     val isValid: Boolean get() = this is Valid
 }
 
-enum class ReceiptStatus { VERIFIED, FAILED }
+// ReceiptStatus is declared once in AgentHarness.kt (VERIFIED, FAILED,
+// UNVERIFIED, BLOCKED, INFO); registry receipts use VERIFIED/FAILED.
 
 /**
  * What an executor reports after attempting one step.
