@@ -58,7 +58,7 @@ Siz does the opposite.
 | **Screen** | read what's on screen (accessibility), summarise or translate it with confirmation |
 | **Apps** | open anything installed, deep-link into search in 30+ apps |
 | **Questions** | keyless web search for factual answers, on-device arithmetic, Open-Meteo weather card, read-only calendar, song suggestions with play buttons |
-| **Memory** | per-session chat threads with context; persistent memory is on the roadmap |
+| **Memory** | same-session command/outcome context, pending-question resume, and explicit persistent memory across sessions |
 | **Interface** | floating pill, glass answer cards, lockscreen mirror, assistant-role integration, **Liquid Glass UI** in the app |
 
 ## Screenshots
@@ -165,8 +165,16 @@ controls. If a search only opens an app, tap the result there.
   Android 11+ and screen controls are required. The bundled Latin-script recognizer processes
   the screenshot on the phone. Raw OCR output is shown in the overlay and excluded from chat history.
   Apps that block screenshots cannot be read this way.
-- **Install by voice** — “Install Telegram” opens the Google Play listing for review.
-  Unrecognized names open search results. Check the publisher and tap Install yourself.
+- **Install by voice** — “Install Telegram” or “Install Slides” opens the exact Google Play
+  listing for known apps (publisher shown on the card to verify), avoiding sponsored
+  lookalikes in search. Unrecognized names open search results with a sponsored-result
+  warning. Check the publisher and tap Install yourself.
+- **Memory** — Recent commands and outcomes stay in context within a session, and a short
+  answer to Siz's own question resumes the original task (“translate this page” → “Hindi”).
+  Say “remember that…” to keep a fact across sessions; “what do you remember” lists them,
+  “forget…” removes them. Toggle/clear in Siz Settings.
+- **Selectable voices** — Siz Settings → Speaking voice lists every voice your phone's
+  speech engine offers (tap to preview), plus voice speed and pitch.
 - **YouTube** — “YouTube kittens” opens search. “Play kittens on YouTube” uses your
   Data API key to rank up to five results in one request. Direct YouTube video links skip lookup.
 - **Local model** — In **API/LLM Settings**, enter an OpenAI-compatible server address and
@@ -181,12 +189,10 @@ controls. If a search only opens an app, tap the result there.
 ## Working on (WIP)
 
 - Device verification and tuning of direct-action chains / planner receipts (integration build)
-- Persistent memory across sessions (roadmap)
 - Local speech recognition for commands (roadmap; Android speech recognition today)
-- Voice output with selectable voices (roadmap)
 - Liquid Glass refinements and device testing
 
-Already in preview: local/LAN model endpoint, local OCR, install-by-voice (opens Play listing for review), YouTube quick-search/play, weather + calendar read cards.
+Already in preview: local/LAN model endpoint, local OCR, install-by-voice (exact listing for known apps), persistent + session memory, selectable TTS voices, YouTube quick-search/play, weather + calendar read cards.
 
 ## How it works
 

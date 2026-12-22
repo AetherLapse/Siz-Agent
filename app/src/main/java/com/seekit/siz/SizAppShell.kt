@@ -313,6 +313,25 @@ class SizAppShell(
                 prefs.getBoolean(SizSettings.SPEAK_ANSWERS, false)) {
                 prefs.edit().putBoolean(SizSettings.SPEAK_ANSWERS, it).apply()
             },
+            preference("Persistent memory", "Keep facts you explicitly ask Siz to remember across sessions. Say “remember that…”, “what do you remember” or “forget…”.",
+                prefs.getBoolean(SizSettings.PERSISTENT_MEMORY, true)) {
+                prefs.edit().putBoolean(SizSettings.PERSISTENT_MEMORY, it).apply()
+            },
+            voicePreference(),
+            choicePreference("Voice speed", "How fast Siz speaks answers aloud.",
+                SizSettings.ttsRateLabels,
+                { SizSettings.ttsRateIndex(prefs.getInt(SizSettings.TTS_RATE, SizSettings.DEFAULT_TTS_RATE)) }) {
+                prefs.edit().putInt(SizSettings.TTS_RATE, it).apply()
+            },
+            choicePreference("Voice pitch", "How high or low Siz's speaking voice is.",
+                SizSettings.ttsPitchLabels,
+                { SizSettings.ttsPitchIndex(prefs.getInt(SizSettings.TTS_PITCH, SizSettings.DEFAULT_TTS_PITCH)) }) {
+                prefs.edit().putInt(SizSettings.TTS_PITCH, it).apply()
+            },
+            actionPreference("Clear memories", "Delete every fact Siz was asked to remember.", danger = true) {
+                PersistentMemoryStore(context).clear()
+                android.widget.Toast.makeText(context, "Memories cleared", android.widget.Toast.LENGTH_SHORT).show()
+            },
             preference("Suggestion chips", "Show suggested commands when Siz starts listening.",
                 prefs.getBoolean(SizSettings.SHOW_SUGGESTIONS, true)) {
                 prefs.edit().putBoolean(SizSettings.SHOW_SUGGESTIONS, it).apply()
@@ -573,6 +592,61 @@ class SizAppShell(
                     dialog.dismiss()
                 }
                 .show()
+        }
+    }
+
+    /** Voice picker backed by the phone's TTS engine; selecting previews the voice. */
+    private fun voicePreference() = column().apply {
+        val value = caption(prefs.getString(SizSettings.TTS_VOICE, "").orEmpty()
+            .ifBlank { "System default" }).apply {
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+        }
+        addView(LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = px(48)
+            addView(TextView(context).apply {
+                text = "Speaking voice"
+                setTextColor(Color.WHITE)
+                textSize = 16f
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(value)
+        })
+        addView(TextView(context).apply {
+            text = "Pick any voice your phone's speech engine offers. Tap one to hear it."
+            textSize = 13f
+            setTextColor(0xFFB9B6C4.toInt())
+        })
+        isFocusable = true
+        contentDescription = "Speaking voice"
+        setOnClickListener {
+            var engine: android.speech.tts.TextToSpeech? = null
+            engine = android.speech.tts.TextToSpeech(context) { status ->
+                val tts = engine ?: return@TextToSpeech
+                if (status != android.speech.tts.TextToSpeech.SUCCESS) {
+                    android.widget.Toast.makeText(context, "Speech engine unavailable", android.widget.Toast.LENGTH_SHORT).show()
+                    return@TextToSpeech
+                }
+                val voices = VoiceOutput.availableVoices(tts)
+                if (voices.isEmpty()) {
+                    android.widget.Toast.makeText(context, "No voices offered by this speech engine", android.widget.Toast.LENGTH_SHORT).show()
+                    return@TextToSpeech
+                }
+                val labels = listOf("System default") + voices.map { VoiceOutput.label(it) }
+                val current = prefs.getString(SizSettings.TTS_VOICE, "").orEmpty()
+                val selected = (voices.indexOfFirst { it.name == current } + 1).coerceAtLeast(0)
+                AlertDialog.Builder(context)
+                    .setTitle("Speaking voice")
+                    .setSingleChoiceItems(labels.toTypedArray(), selected) { dialog, index ->
+                        val name = if (index == 0) "" else voices[index - 1].name
+                        prefs.edit().putString(SizSettings.TTS_VOICE, name).apply()
+                        value.text = name.ifBlank { "System default" }
+                        VoiceOutput.speak(tts, prefs, "Hi, I'm Siz. This is my voice.", "voice-preview")
+                        dialog.dismiss()
+                    }
+                    .setNegativeButton("Close", null)
+                    .show()
+            }
         }
     }
 

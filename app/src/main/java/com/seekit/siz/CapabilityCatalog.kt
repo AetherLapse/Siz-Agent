@@ -61,13 +61,13 @@ object CapabilityCatalog {
                 "composer the user confirms (never claim sent/saved); calls/sensitive actions need " +
                 "confirmation; bring-your-own-key or local model."
         val head = buildString {
-            append("SIZ CAPABILITIES (generated from code; trust this over assumptions):\n")
-            append("Local instant commands (no model/network/tokens): ")
+            append("SIZ CAPABILITIES (from code; trust over assumptions):\n")
+            append("Local commands (no model/network): ")
             append(ActionAliases.entries.size).append(" alias actions, arithmetic, direct intents, and ")
             append(SkillCatalog.all.size).append(" skill recipes (").append(categories)
             append(") across ").append(AppIntentRegistry.profiles.size).append(" known apps.\n")
             append("Planner actions (one per turn): ").append(actions).append(".\n")
-            append("Answers: web-search snippets for facts; live keyless crypto prices; weather uses Open-Meteo (opt-in coarse location/saved city); calendar can be read today/tomorrow/week (opt-in read-only), events via composer. Direct chains compose only from the registry, stop before send.\n")
+            append("Answers: snippets; live crypto; weather uses Open-Meteo; calendar can be read (opt-in). On-device OCR reads screen/image text; never claim OCR unavailable. Memory: \"remember that...\" persists, list/forget ok. Voice selectable. Chains: registry only, stop before send.\n")
         }
         val text = head + hardLimits
         // Safety net if the lists grow: truncate the head, never the hard limits.

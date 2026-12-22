@@ -241,6 +241,7 @@ internal class ChatPage(
                 ttsReady = status == TextToSpeech.SUCCESS
                 if (ttsReady) {
                     tts?.language = Locale.getDefault()
+                    tts?.let { VoiceOutput.apply(it, appearance) }
                     pendingSpeech?.let { speakNow(it) }
                 }
                 pendingSpeech = null
@@ -250,7 +251,7 @@ internal class ChatPage(
     }
 
     private fun speakNow(text: String) {
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "chat-reply")
+        tts?.let { VoiceOutput.speak(it, appearance, text, "chat-reply") }
     }
 
     private fun stopSpeaking() {
@@ -366,6 +367,12 @@ internal class ChatPage(
             return
         }
         input.setText("")
+        PersistentMemoryLogic.parse(question)?.let { command ->
+            val reply = PersistentMemoryStore(appContext).execute(command)
+            saveReply(store, id, Role.ANSWER, reply)
+            speakReply(reply)
+            return
+        }
         MathQuestion.answer(question)?.let { answer ->
             saveReply(store, id, Role.ANSWER, answer.text)
             speakReply(answer.text)

@@ -15,6 +15,24 @@ internal object SizSettings {
     const val HAPTICS_ON_WAKE = "hapticsOnWake"
     const val PLANNER_MAX_TURNS = "plannerMaxTurns"
     const val OVERLAY_PILL_SIZE = "overlayPillSize"
+    const val PERSISTENT_MEMORY = "persistentMemory"
+    const val TTS_VOICE = "ttsVoiceName"
+    const val TTS_RATE = "ttsRateIndex"
+    const val TTS_PITCH = "ttsPitchIndex"
+
+    val ttsRateLabels = listOf("Slower", "Normal", "Faster", "Fastest")
+    const val DEFAULT_TTS_RATE = 1
+    fun ttsRateIndex(stored: Int): Int = stored.coerceIn(ttsRateLabels.indices)
+    fun ttsRate(stored: Int): Float = when (ttsRateIndex(stored)) {
+        0 -> 0.85f; 2 -> 1.15f; 3 -> 1.3f; else -> 1.0f
+    }
+
+    val ttsPitchLabels = listOf("Lower", "Normal", "Higher")
+    const val DEFAULT_TTS_PITCH = 1
+    fun ttsPitchIndex(stored: Int): Int = stored.coerceIn(ttsPitchLabels.indices)
+    fun ttsPitch(stored: Int): Float = when (ttsPitchIndex(stored)) {
+        0 -> 0.85f; 2 -> 1.15f; else -> 1.0f
+    }
 
     const val CHAT_TIMES = "chatTimes"
     const val CHAT_LARGE = "chatLarge"

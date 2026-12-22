@@ -60,6 +60,11 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     private val browserPlayback by lazy { BrowserPlayback(this) }
     private var sessionThreadId: String? = null
     private var commandContext = ""
+    // Same-session memory survives wake/command cycles (see SessionMemory).
+    private val sessionMemory = SessionMemory()
+    private val pendingQuestion = PendingQuestion()
+    private var lastThreadId: String? = null
+    private var lastThreadAt = 0L
     private val reportedRecognitionErrors = mutableSetOf<Int>()
 
     private val executor = Executors.newSingleThreadExecutor()
@@ -263,7 +268,13 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         if (destroyed || awake || paused || callActive) return
         vibrateOnWake()
         suggestions.captureApp()
-        sessionThreadId = chatStore.create().id
+        // Reuse the recent thread so follow-ups keep their context instead of
+        // starting a blank conversation on every wake.
+        val now = System.currentTimeMillis()
+        sessionThreadId = lastThreadId?.takeIf { now - lastThreadAt <= 60 * 60_000L && chatStore.load(it) != null }
+            ?: chatStore.create().id
+        lastThreadId = sessionThreadId
+        lastThreadAt = now
         reportedRecognitionErrors.clear()
         if (::wakeWord.isInitialized) wakeWord.stop()
         awake = true
@@ -338,8 +349,12 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         ).map { it.serviceInfo.packageName }.distinct().sorted()
     }.getOrDefault(emptyList())
 
-    private fun processCommand(text: String, utterance: String = text) {
+    private fun processCommand(rawText: String, utterance: String = rawText) {
         if (paused) return
+        // A short answer to Siz's own question fills the slot and resumes the
+        // original task ("translate this page" -> "which language?" -> "Hindi").
+        val resumed = pendingQuestion.consume(rawText)
+        val text = resumed ?: rawText
         if (!awake) beginSession()
         val threadId = sessionThreadId ?: return
         if (!awake || text.isBlank()) return
@@ -352,7 +367,13 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         val token = epoch.advance()
         val now = System.currentTimeMillis()
         val prior = chatStore.append(threadId, Message(Role.USER, utterance, now))
-        commandContext = prior?.let { ChatThreads.context(it) }.orEmpty()
+        // Recent commands + outcomes from this session first; thread history as backup.
+        commandContext = sessionMemory.context(now).ifBlank {
+            prior?.let { ChatThreads.context(it) }.orEmpty()
+        }
+        sessionMemory.record("User", utterance, now)
+        lastThreadId = threadId
+        lastThreadAt = now
         commandInProgress = true
         commandFailed = false
         armSessionWatchdog()
@@ -365,6 +386,17 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         updateState(VoiceOrbView.State.BREATHING, "Thinking")
         overlay?.setCommand(utterance)
         overlay?.showProgress("Understanding")
+        if (resumed == null) PendingQuestion.missingSlot(text)?.let { (question, template) ->
+            pendingQuestion.ask(text, question, template, commandContext)
+            showSessionResponse(question, "SIZ · NEEDS INPUT")
+            finishCommandSession()
+            return
+        }
+        PersistentMemoryLogic.parse(text)?.let { command ->
+            showSessionResponse(PersistentMemoryStore(this).execute(command), "SIZ · MEMORY", Role.ACTION)
+            finishCommandSession()
+            return
+        }
         // Routing guard: additional context (copy link/send/share/then)
         // goes to planner/direct-action chain; plain search below stays a
         // quick direct action.
@@ -664,15 +696,22 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             fail("Unlock your phone to install apps.")
             return
         }
-        val pkg = AppIntentRegistry.find(name)?.packageNames?.firstOrNull()
+        // Exact known listing first (e.g. slides -> Google Slides), so a
+        // sponsored lookalike in search results is never the top hit.
+        val target = InstallCatalog.find(name)
+        val pkg = target?.packageName ?: AppIntentRegistry.find(name)?.packageNames?.firstOrNull()
         if (pkg != null && packageManager.getLaunchIntentForPackage(pkg) != null) {
-            finishDeviceResult(DeviceResult("Google Play", name, "Already installed"))
+            finishDeviceResult(DeviceResult("Google Play", target?.displayName ?: name, "Already installed"))
             return
         }
-        val result = intentRouter.openInstallPage(name, pkg)
+        val result = intentRouter.openInstallPage(target?.displayName ?: name, pkg)
         if (result is DirectActionResult.Launched) {
-            val detail = if (pkg == null) "Choose the correct app and tap Install." else "Review the listing and tap Install."
-            finishDeviceResult(DeviceResult("Google Play", name, detail))
+            val detail = when {
+                target != null -> InstallCatalog.detail(target)
+                pkg != null -> "Review the listing and check the publisher before you tap Install."
+                else -> InstallCatalog.SEARCH_DETAIL
+            }
+            finishDeviceResult(DeviceResult("Google Play", target?.displayName ?: name, detail))
         } else fail("Couldn’t open Google Play for $name.")
     }
 
@@ -870,8 +909,12 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     )
 
     private fun recordEvent(role: Role, text: String) {
+        // Outcomes feed same-session memory even if the thread was released.
+        if (role != Role.USER) sessionMemory.record(role.promptLabel, text)
         val id = sessionThreadId ?: return
         chatStore.append(id, Message(role, text, System.currentTimeMillis()))
+        lastThreadId = id
+        lastThreadAt = System.currentTimeMillis()
     }
 
     private fun showSessionResponse(text: String, badge: String = "", role: Role = Role.ANSWER) {
@@ -1236,7 +1279,9 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             }
             "ask_user" -> {
                 if (recoverFromInternalPlannerRefusal(run, decision.message)) return
-                showSessionResponse(decision.message.ifBlank { "I need more detail before I can continue." }, "SIZ · NEEDS INPUT")
+                val question = decision.message.ifBlank { "I need more detail before I can continue." }
+                pendingQuestion.ask(run.goal, question, context = commandContext)
+                showSessionResponse(question, "SIZ · NEEDS INPUT")
                 finishCommandSession()
             }
             "answer" -> answer(run.goal, ::finishCommandSession)
@@ -2025,7 +2070,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                     afterSpeech = done
                     recognitionWanted = false
                     recognizer?.cancel()
-                    if (tts.speak(response, TextToSpeech.QUEUE_FLUSH, null, speechId(token)) == TextToSpeech.ERROR) {
+                    if (VoiceOutput.speak(tts, preferences, response, speechId(token)) == TextToSpeech.ERROR) {
                         finishSpeech(speechId(token), failed = true)
                     }
                 } else done()
@@ -2075,7 +2120,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         if (overlayDismissed || overlay != null || !Settings.canDrawOverlays(this)) return
         val view = SizOverlayView(this, onSubmit = { processCommand(it) }, onFocusChanged = ::setOverlayFocusable,
             onToggle = ::togglePaused, onDismiss = ::dismissOverlay,
-            onSpeak = { text -> runCatching { ensureTts(); tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, ANSWER_UTTERANCE) } })
+            onSpeak = { text -> runCatching { ensureTts(); VoiceOutput.speak(tts, preferences, text, ANSWER_UTTERANCE) } })
         view.onTyping = ::cancelSuggestions
         view.onConfirmationCancelled = {
             if (awake) endSession("Confirmation cancelled.")
@@ -2243,6 +2288,7 @@ class SizVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         ttsReady = status == TextToSpeech.SUCCESS
         if (ttsReady) {
             tts.language = Locale.getDefault()
+            VoiceOutput.apply(tts, preferences)
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) = Unit
                 override fun onDone(utteranceId: String?) {
