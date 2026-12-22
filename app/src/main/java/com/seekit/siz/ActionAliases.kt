@@ -28,7 +28,8 @@ object ActionAliases {
 
     data class Match(val entry: Entry, val score: Double, val canonical: String)
 
-    private val entries: List<Entry> = listOf(
+    /** Internal so [CapabilityCatalog] can project local commands from code instead of prose. */
+    internal val entries: List<Entry> = listOf(
         Entry("back", Target.Command(VoiceCommand.Back),
             listOf("back", "go back", "navigate back", "previous screen", "back button")),
         Entry("home", Target.Command(VoiceCommand.Home),

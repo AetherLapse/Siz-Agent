@@ -35,6 +35,10 @@ class ChatStore(context: Context) {
         thread
     }
 
+    fun clearAll() = synchronized(lock) {
+        prefs.edit().clear().apply()
+    }
+
     fun register(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
         prefs.registerOnSharedPreferenceChangeListener(listener)
 

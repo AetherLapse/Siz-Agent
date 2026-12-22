@@ -54,6 +54,10 @@ class SizOverlayView(
     internal var onConfirmationCancelled: (() -> Unit)? = null
     private var confirmationDeadline = 0L
 
+    private val commandRow = LinearLayout(context)
+    private val commandBubble = TextView(context)
+    private var commandText = ""
+    private var commandExpanded = false
     private val answerLabel = TextView(context)
     private val responseBody = TextView(context)
     private val accessory = LinearLayout(context)
@@ -135,7 +139,11 @@ class SizOverlayView(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val available = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
-        pillPanel.layoutParams.width = available.coerceIn(0, dp(326f).toInt())
+        val pillDp = SizSettings.overlayPillWidthDp(
+            context.getSharedPreferences("siz", android.content.Context.MODE_PRIVATE)
+                .getInt(SizSettings.OVERLAY_PILL_SIZE, SizSettings.DEFAULT_OVERLAY_PILL_SIZE)
+        )
+        pillPanel.layoutParams.width = available.coerceIn(0, dp(pillDp.toFloat()).toInt())
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
@@ -178,6 +186,37 @@ class SizOverlayView(
             setPadding(padding, padding, padding, padding)
         }
 
+        // User's command as a small top-right bubble, above progress and the final card.
+        commandRow.apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.END
+            visibility = View.GONE
+            setPadding(0, 0, 0, dp(8f).toInt())
+        }
+        commandBubble.apply {
+            setTextColor(textPrimary)
+            textSize = 13f
+            gravity = Gravity.END
+            maxLines = 3
+            setPadding(dp(12f).toInt(), dp(7f).toInt(), dp(12f).toInt(), dp(7f).toInt())
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(16f)
+                setColor(Color.rgb(0x3A, 0x1E, 0x22))
+                setStroke(dp(1f).toInt(), Color.rgb(0x8A, 0x2B, 0x33))
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                if (CommandBubble.isTruncatable(commandText)) {
+                    commandExpanded = !commandExpanded
+                    refreshCommandBubble()
+                }
+            }
+        }
+        commandRow.addView(commandBubble, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        responseContent.addView(commandRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
         answerLabel.apply {
             setTextColor(textSecondary)
             textSize = 11f
@@ -199,7 +238,7 @@ class SizOverlayView(
 
         responseContent.addView(accessory, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         disclaimer.apply {
-            text = "Siz can make mistakes — check anything important."
+            text = DEFAULT_DISCLAIMER
             setTextColor(textSecondary)
             textSize = 11f
             setLineSpacing(dp(2f), 1f)
@@ -335,7 +374,28 @@ class SizOverlayView(
         responsePanel.animate().cancel()
         clearAccessory()
         displayedText = ""
+        commandText = ""
+        commandExpanded = false
+        refreshCommandBubble()
         responsePanel.visibility = GONE
+    }
+
+    /** Sets the command shown in the top-right bubble for the current progress/final card. */
+    fun setCommand(command: String) {
+        commandText = command.trim()
+        commandExpanded = false
+        refreshCommandBubble()
+    }
+
+    private fun refreshCommandBubble() {
+        if (commandText.isBlank()) {
+            commandRow.visibility = View.GONE
+            return
+        }
+        commandBubble.text = CommandBubble.display(commandText, commandExpanded)
+        commandBubble.contentDescription = "Your command: $commandText" +
+            if (CommandBubble.isTruncatable(commandText)) ". Tap to ${if (commandExpanded) "collapse" else "expand"}." else ""
+        commandRow.visibility = View.VISIBLE
     }
 
     fun cancelSuggestions() {
@@ -346,6 +406,7 @@ class SizOverlayView(
         if (expanded) return
         clearAccessory()
         suggesting = true
+        commandRow.visibility = View.GONE
         answerLabel.visibility = GONE
         responseBody.text = "Try saying"
         responseBody.textSize = 16f
@@ -359,6 +420,7 @@ class SizOverlayView(
 
     internal fun showDeviceResult(result: DeviceResult) {
         showResponse(result.summary, result.title)
+        refreshCommandBubble()
         disclaimer.visibility = GONE
         responseBody.text = result.value
         responseBody.textSize = if (result.value.length <= 10) 30f else 19f
@@ -385,6 +447,7 @@ class SizOverlayView(
 
     fun showPlayer(controller: android.media.session.MediaController?, fallback: String, provider: String?) {
         clearAccessory()
+        refreshCommandBubble()
         responseBody.visibility = GONE
         disclaimer.visibility = GONE
         val card = NowPlayingCard(context, controller, fallback) { track, source ->
@@ -404,6 +467,8 @@ class SizOverlayView(
         if (plain.isBlank()) return
         clearAccessory()
         cancelConfirmation()
+        refreshCommandBubble()
+        disclaimer.text = DEFAULT_DISCLAIMER
         answerLabel.visibility = View.GONE
         displayedText = plain
         responseBody.textSize = 14f
@@ -420,6 +485,8 @@ class SizOverlayView(
         if (body.isBlank()) return
         clearAccessory()
         cancelConfirmation()
+        refreshCommandBubble()
+        disclaimer.text = DEFAULT_DISCLAIMER
         displayedText = AnswerText.plain(message)
         responseBody.textSize = 16f
         responseBody.setTextColor(textPrimary)
@@ -436,6 +503,67 @@ class SizOverlayView(
         } else answerLabel.visibility = View.GONE
         disclaimer.visibility = View.VISIBLE
         iconRow.visibility = View.VISIBLE
+        revealResponse()
+    }
+
+    /** Generic list card: title, headline, tappable rows with an optional action button. */
+    internal fun showListCard(card: SizListCard, onAction: (SizListRow) -> Unit) {
+        clearAccessory()
+        cancelConfirmation()
+        refreshCommandBubble()
+        displayedText = card.summary()
+        answerLabel.text = card.title
+        answerLabel.setTextColor(textSecondary)
+        answerLabel.visibility = if (card.title.isBlank()) View.GONE else View.VISIBLE
+        responseBody.textSize = 16f
+        responseBody.setTextColor(textPrimary)
+        responseBody.text = card.headline.ifBlank { card.emptyText }
+        responseBody.visibility = if (responseBody.text.isBlank()) View.GONE else View.VISIBLE
+        val list = LinearLayout(context).apply {
+            orientation = VERTICAL
+            setPadding(0, dp(6f).toInt(), 0, dp(2f).toInt())
+        }
+        card.rows.take(12).forEach { row ->
+            val rowView = LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(52f).toInt()
+                setPadding(dp(4f).toInt(), dp(6f).toInt(), dp(4f).toInt(), dp(6f).toInt())
+                if (row.action != SizRowAction.None) {
+                    isClickable = true
+                    isFocusable = true
+                    contentDescription = listOf(row.title, row.subtitle, row.actionLabel.orEmpty())
+                        .filter { it.isNotBlank() }.joinToString(". ")
+                    setOnClickListener { onAction(row) }
+                }
+            }
+            val texts = LinearLayout(context).apply { orientation = VERTICAL }
+            texts.addView(TextView(context).apply {
+                text = row.title
+                setTextColor(textPrimary)
+                textSize = 15f
+            }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            if (row.subtitle.isNotBlank()) texts.addView(TextView(context).apply {
+                text = row.subtitle
+                setTextColor(textSecondary)
+                textSize = 13f
+                setPadding(0, dp(2f).toInt(), 0, 0)
+            }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            rowView.addView(texts, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            val actionLabel = row.actionLabel
+            if (actionLabel != null && row.action != SizRowAction.None) {
+                rowView.addView(ghostButton(actionLabel, mint) { onAction(row) },
+                    LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                        marginStart = dp(8f).toInt()
+                    })
+            }
+            list.addView(rowView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        }
+        accessory.addView(list, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        disclaimer.text = card.footer.ifBlank { DEFAULT_DISCLAIMER }
+        disclaimer.visibility = View.VISIBLE
+        iconRow.visibility = View.VISIBLE
+        responseScroll.scrollTo(0, 0)
         revealResponse()
     }
 
@@ -582,5 +710,6 @@ class SizOverlayView(
 
     private companion object {
         const val PANEL_PADDING_DP = 12f
+        const val DEFAULT_DISCLAIMER = "Siz can make mistakes — check anything important."
     }
 }

@@ -74,6 +74,10 @@ class MainActivity : AppCompatActivity() {
         runtimeAccess("Contacts and calls", "Call a saved contact after confirmation and check available SIMs.",
             Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.READ_PHONE_STATE)
         runtimeAccess("Camera for flashlight", "Use the torch for flashlight commands.", Manifest.permission.CAMERA)
+        runtimeAccess("Coarse location for weather", "Optional. Approximate area only, used when you ask for weather. Or save a city instead.",
+            Manifest.permission.ACCESS_COARSE_LOCATION)
+        runtimeAccess("Calendar (read-only)", "Optional. Answer \u201cwhat's on my calendar\u201d. Siz never writes events without the composer.",
+            Manifest.permission.READ_CALENDAR)
         val notifications = shell.addPermissionControl("Notification access",
             "Read notification previews on request and confirm replies.") {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -112,9 +116,6 @@ class MainActivity : AppCompatActivity() {
         )
         binding.apiKeyInput.setText(
             prefs.getString("apiKey", "").orEmpty().ifBlank { BundledConfig.deepSeekApiKey(this) }
-        )
-        binding.jevApiKeyInput.setText(
-            prefs.getString("jevApiKey", "").orEmpty().ifBlank { BundledConfig.jevApiKey(this) }
         )
         binding.youtubeApiKeyInput.setText(
             prefs.getString(YouTubeClient.PREF_KEY, "").orEmpty().ifBlank { BundledConfig.youtubeApiKey(this) }
@@ -202,26 +203,6 @@ class MainActivity : AppCompatActivity() {
                 .putString("apiKey", binding.apiKeyInput.text.toString().trim())
                 .apply()
             binding.statusText.text = "Planner and answer model saved locally."
-        }
-        binding.saveJevButton.setOnClickListener {
-            val key = binding.jevApiKeyInput.text.toString().trim()
-            prefs.edit().putString("jevApiKey", key).apply()
-            if (key.isBlank()) {
-                binding.statusText.text = "Enter a Jev API key first."
-            } else {
-                binding.statusText.text = "Testing Jev…"
-                binding.heroOrb.setState(VoiceOrbView.State.BREATHING)
-                Thread {
-                    val result = JevClient(this).route("Open WhatsApp")
-                    runOnUiThread {
-                        binding.statusText.text = result.fold(
-                            onSuccess = { "Jev connected: ${it.intent} (${(it.confidence * 100).toInt()}% confidence)" },
-                            onFailure = { "Jev test failed: ${it.message}" }
-                        )
-                        binding.heroOrb.setState(if (result.isSuccess) VoiceOrbView.State.SOLVING else VoiceOrbView.State.BREATHING)
-                    }
-                }.start()
-            }
         }
         binding.saveYoutubeButton.setOnClickListener {
             val key = binding.youtubeApiKeyInput.text.toString().trim()
