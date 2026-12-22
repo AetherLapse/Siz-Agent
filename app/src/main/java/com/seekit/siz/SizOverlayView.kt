@@ -124,7 +124,7 @@ class SizOverlayView(
         toggle.contentDescription = "Pause Siz and cancel the current command"
         toggle.setOnClickListener { onToggle() }
         header.addView(toggle, LayoutParams(dp(72f).toInt(), LayoutParams.WRAP_CONTENT))
-        header.addView(dismissButton(), LayoutParams(dp(40f).toInt(), LayoutParams.WRAP_CONTENT).apply {
+        header.addView(dismissButton(), LayoutParams(dp(48f).toInt(), LayoutParams.WRAP_CONTENT).apply {
             marginStart = dp(4f).toInt()
         })
         pillContent.addView(header, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -223,7 +223,7 @@ class SizOverlayView(
 
         answerLabel.apply {
             setTextColor(accent)
-            textSize = 11f
+            textSize = 12f
             letterSpacing = .1f
             setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
             setPadding(dp(4f).toInt(), 0, dp(8f).toInt(), 0)
@@ -244,7 +244,7 @@ class SizOverlayView(
         disclaimer.apply {
             text = DEFAULT_DISCLAIMER
             setTextColor(textSecondary)
-            textSize = 11.5f
+            textSize = 12f
             setLineSpacing(dp(2f), 1f)
             setPadding(dp(4f).toInt(), dp(12f).toInt(), dp(8f).toInt(), 0)
         }
@@ -256,14 +256,14 @@ class SizOverlayView(
             setPadding(0, dp(2f).toInt(), 0, 0)
         }
         iconRow.addView(iconButton(R.drawable.ic_siz_copy, "Copy the answer") { copyAnswer() },
-            LayoutParams(dp(44f).toInt(), dp(44f).toInt()))
+            LayoutParams(dp(48f).toInt(), dp(48f).toInt()))
         iconRow.addView(iconButton(R.drawable.ic_siz_share, "Share the answer") { shareAnswer() },
-            LayoutParams(dp(44f).toInt(), dp(44f).toInt()))
+            LayoutParams(dp(48f).toInt(), dp(48f).toInt()))
         iconRow.addView(iconButton(R.drawable.ic_siz_speaker, "Read the answer aloud") { onSpeak(displayedText) },
-            LayoutParams(dp(44f).toInt(), dp(44f).toInt()))
+            LayoutParams(dp(48f).toInt(), dp(48f).toInt()))
         iconRow.addView(Space(context), LayoutParams(0, 1, 1f))
         iconRow.addView(iconButton(R.drawable.ic_siz_close, "Close the answer") { hideResponse() },
-            LayoutParams(dp(44f).toInt(), dp(44f).toInt()))
+            LayoutParams(dp(48f).toInt(), dp(48f).toInt()))
         responseContent.addView(iconRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         confirmationLabel.apply {
@@ -311,7 +311,7 @@ class SizOverlayView(
             setPadding(dp(6f).toInt(), dp(3f).toInt(), dp(6f).toInt(), dp(3f).toInt())
         }
         inputRow.addView(iconButton(R.drawable.ic_siz_plus, "Back to voice") { setExpanded(false) },
-            LayoutParams(dp(40f).toInt(), dp(48f).toInt()))
+            LayoutParams(dp(48f).toInt(), dp(48f).toInt()))
         input.apply {
             hint = "Ask Siz"
             setHintTextColor(textSecondary)
@@ -336,7 +336,7 @@ class SizOverlayView(
             contentDescription = "Send this command"
             setOnClickListener { submit() }
         }
-        inputRow.addView(mic, LayoutParams(dp(40f).toInt(), dp(40f).toInt()).apply {
+        inputRow.addView(mic, LayoutParams(dp(48f).toInt(), dp(48f).toInt()).apply {
             marginStart = dp(4f).toInt()
         })
     }
@@ -720,7 +720,7 @@ class SizOverlayView(
         text = label
         setTextColor(palette.onAccent)
         textSize = 13.5f
-        minimumHeight = dp(44f).toInt()
+        minimumHeight = dp(48f).toInt()
         letterSpacing = .04f
         gravity = Gravity.CENTER
         setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
@@ -739,7 +739,7 @@ class SizOverlayView(
         text = label
         setTextColor(color)
         textSize = 13f
-        minimumHeight = dp(44f).toInt()
+        minimumHeight = dp(48f).toInt()
         letterSpacing = .06f
         gravity = Gravity.CENTER
         setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))

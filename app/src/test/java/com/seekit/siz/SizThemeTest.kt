@@ -37,4 +37,13 @@ class SizThemeTest {
         assertTrue("spring should overshoot past 1", samples.max() > 1.01f)
         assertTrue("spring should rise quickly", SizTheme.springFraction(0.35f) > 0.8f)
     }
+
+    @Test fun designTokensFollowMobileRules() {
+        assertEquals(48, SizTheme.MIN_TOUCH_TARGET_DP)
+        assertTrue(SizTheme.MIN_BODY_TEXT_SP >= 14f)
+        assertTrue(SizTheme.MIN_CAPTION_TEXT_SP >= 12f)
+        for (space in listOf(SizTheme.SPACE_S_DP, SizTheme.SPACE_M_DP, SizTheme.SPACE_L_DP, SizTheme.SPACE_XL_DP)) {
+            assertEquals(0, space % 8)
+        }
+    }
 }

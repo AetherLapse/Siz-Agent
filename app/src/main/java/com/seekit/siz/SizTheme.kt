@@ -19,6 +19,16 @@ internal object SizTheme {
     val labels = listOf("System", "Light", "Dark")
     const val DEFAULT_MODE = 0
 
+    // Mobile design tokens (8-point grid, Material/WCAG touch + type rules).
+    const val SPACE_XS_DP = 4
+    const val SPACE_S_DP = 8
+    const val SPACE_M_DP = 16
+    const val SPACE_L_DP = 24
+    const val SPACE_XL_DP = 32
+    const val MIN_TOUCH_TARGET_DP = 48
+    const val MIN_BODY_TEXT_SP = 14f
+    const val MIN_CAPTION_TEXT_SP = 12f
+
     fun modeIndex(stored: Int): Int = stored.coerceIn(labels.indices)
 
     /** mode: 0 system, 1 light, 2 dark. */
