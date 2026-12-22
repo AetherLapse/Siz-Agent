@@ -257,7 +257,18 @@ sealed interface DirectActionResult {
         val verifyWithAgent: Boolean,
         val expectedPackage: String? = null,
     ) : DirectActionResult
-    data class MediaLaunch(val query: String, val launched: Boolean, val player: String?) : DirectActionResult
+    /**
+     * @param mayShowResults the launch was a search/results hand-off, so if no
+     *   audio starts, tapping the first safe matching result is appropriate.
+     *   False for exact-video/control launches where a tap could hit a
+     *   related item instead.
+     */
+    data class MediaLaunch(
+        val query: String,
+        val launched: Boolean,
+        val player: String?,
+        val mayShowResults: Boolean = false,
+    ) : DirectActionResult
     data class Unsupported(val reason: String) : DirectActionResult
 }
 
@@ -397,7 +408,8 @@ class IntentActionRouter(private val context: Context) {
         }
         val player = profile?.displayName ?: MusicPrefs.playerLabel(context, targetPackage)
         val launched = firstLaunch("Opening $player", false, targetPackage, *candidates.toTypedArray())
-        return DirectActionResult.MediaLaunch(action.query, launched is DirectActionResult.Launched, player)
+        val didLaunch = launched is DirectActionResult.Launched
+        return DirectActionResult.MediaLaunch(action.query, didLaunch, player, mayShowResults = didLaunch)
     }
 
     /**
