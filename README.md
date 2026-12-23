@@ -225,6 +225,18 @@ controls. If a search only opens an app, tap the result there.
   calendar, or the last command's result, styled to match the pill and theme. Widgets
   would be added and managed from **Settings**, not from the main screen's bottom pill.
 
+- **Rich cards for any output (planned)** — Siz's output should not be plain text only.
+  Any result she produces — from a direct action, the planner, a connector/MCP tool, or
+  a routine/macro — would render as a structured rich card in the output box / chat:
+  weather, calendar, media / now playing, contacts and calls, alarms and timers, files
+  and documents, search results, app install/info, planner receipts, and errors alike.
+  One generic card system (icon/image, title, subtitle, key facts, progress, action
+  chips/buttons, expandable detail) in the same Liquid Glass style, instead of one-off
+  layouts per command — so new commands and connector tools get rich output for free by
+  returning card data. Confirmations stay inside the card/output box, card actions are
+  tappable, and plain text remains the fallback when a result has no card form. (Weather
+  and calendar read cards already exist in preview; this generalises them to any output.)
+
 - **Main app screen redesign (planned)** — a redesign of Siz's main app screen around the
   mascot, opening on chats as today. Design direction (layout sketch below, not yet in the
   app):
