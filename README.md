@@ -222,13 +222,36 @@ controls. If a search only opens an app, tap the result there.
   default and nothing uploaded.
 - **Widgets (planned)** — home-screen widgets for one-tap Siz actions and glanceable
   status: wake/type entry, favourite commands and routines, and cards such as weather,
-  calendar, or the last command's result, styled to match the pill and theme.
+  calendar, or the last command's result, styled to match the pill and theme. Widgets
+  would be added and managed from **Settings**, not from the main screen's bottom pill.
 
-- **Main app screen redesign (planned)** — a redesign of Siz's main app screen (home/setup,
-  settings, and chat surfaces) to match the pill's identity: clearer hierarchy, consistent
-  Liquid Glass styling and theme support, better toggles and spacing, and first-run setup
-  that shows permissions, wake word, model/BYOK, and connectors status at a glance instead
-  of burying them in nested settings.
+- **Main app screen redesign (planned)** — a redesign of Siz's main app screen around the
+  mascot, opening on chats as today. Design direction (layout sketch below, not yet in the
+  app):
+
+  <p align="center">
+    <img src="docs/main-ui-redesign-layout.svg" alt="Siz main UI redesign layout sketch: Commands and Settings at the top corners, mascot below them, recent chat cards, Show More, and a bottom pill with a New Chat button" width="320">
+  </p>
+
+  - **Mascot background** — the animated orb/mascot runs in a transparent WebView behind
+    the native UI (exact orb look, moods for listening / thinking / success / error), over
+    a blue gradient at the top of the screen that fades down to white. The background can
+    also be removed/swapped, with the native UI unchanged on top.
+  - **Native Liquid Glass UI** — recent-chat cards, buttons, and the bottom pill are native
+    views in the same Liquid Glass style as the current settings buttons (translucent,
+    rim-lit, premium glass), with modern icons and font throughout. Liquid Glass library
+    backing is the target where it fits, rather than flat custom-drawn glass.
+  - **Top corners** — **Commands** (top-left) and **Settings** (top-right) as round glass
+    buttons, with the mascot centred below them.
+  - **Recent chats** — the main surface stays chats: recent-chat cards (four shown, with a
+    **Show More** pill to expand) under the mascot.
+  - **Bottom pill = advanced features, not Ask** — since the round **+** button beside it
+    already starts a **New Chat**, the bottom pill is for advanced surfaces:
+    **Routines** (trigger-based automations), **Macros** (saved one-tap command
+    sequences), and **Connectors** (opt-in app/MCP connections, see above). Widgets live
+    in Settings instead (see Widgets above).
+  - First-run setup would still surface permissions, wake word, model/BYOK, and connector
+    status at a glance instead of burying them in nested settings.
 
 Already in preview: local/LAN model endpoint, local OCR, install-by-voice (exact listing for known apps), persistent + session memory, selectable TTS voices, YouTube quick-search/play, weather + calendar read cards.
 
