@@ -206,6 +206,30 @@ controls. If a search only opens an app, tap the result there.
   disconnected by the user in Settings with its own permissions; nothing connects by
   default, and write/post actions would still stop for confirmation.
 
+- **Routines (planned)** — user-defined trigger → conditions → action chains: e.g. a time,
+  location, or device-state trigger runs a saved sequence of built-in direct actions (and,
+  later, connector/MCP tools), with a receipt of what actually happened. Routines would be
+  created, paused, and deleted by the user; anything that sends, posts, or commits would
+  still stop for confirmation instead of running silently.
+- **Skills marketplace (planned)** — installable skill packs that teach Siz new command
+  patterns, app workflows, and domain know-how without an app update. Each skill would be
+  reviewed before install, declare the permissions and tools it needs, and be removable in
+  Settings; skills compose the same verified direct actions rather than bypassing them.
+- **Screen memory (planned)** — an opt-in, on-device memory of what Siz has seen on
+  screen, so follow-ups like "that video I watched a few days ago" or "the price on that
+  page" can be answered from local context. Stored on the phone only, searchable and
+  clearable by the user, with sensitive screens (passwords, OTPs, banking) excluded by
+  default and nothing uploaded.
+- **Widgets (planned)** — home-screen widgets for one-tap Siz actions and glanceable
+  status: wake/type entry, favourite commands and routines, and cards such as weather,
+  calendar, or the last command's result, styled to match the pill and theme.
+
+- **Main app screen redesign (planned)** — a redesign of Siz's main app screen (home/setup,
+  settings, and chat surfaces) to match the pill's identity: clearer hierarchy, consistent
+  Liquid Glass styling and theme support, better toggles and spacing, and first-run setup
+  that shows permissions, wake word, model/BYOK, and connectors status at a glance instead
+  of burying them in nested settings.
+
 Already in preview: local/LAN model endpoint, local OCR, install-by-voice (exact listing for known apps), persistent + session memory, selectable TTS voices, YouTube quick-search/play, weather + calendar read cards.
 
 ## How it works
