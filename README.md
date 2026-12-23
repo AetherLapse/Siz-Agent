@@ -199,9 +199,12 @@ controls. If a search only opens an app, tap the result there.
 - Liquid Glass refinements and device testing
 - **Connectors in Settings (planned)** — opt-in connections to famous apps and their
   servers/feeds, so Siz can work with real context instead of only driving the screen:
-  news feeds, GitHub, Reddit, Quora, Pinterest, Instagram, and more. Each connector
-  would be connected and disconnected by the user in Settings with its own permissions;
-  nothing connects by default, and write/post actions would still stop for confirmation.
+  news feeds, GitHub, Reddit, Quora, Pinterest, Instagram, and more. This would also
+  include MCP servers: the user could add their own MCP server in Settings, Siz would
+  discover its tools, and those tools would become available to the planner alongside
+  the built-in direct actions. Each connector or MCP server would be connected and
+  disconnected by the user in Settings with its own permissions; nothing connects by
+  default, and write/post actions would still stop for confirmation.
 
 Already in preview: local/LAN model endpoint, local OCR, install-by-voice (exact listing for known apps), persistent + session memory, selectable TTS voices, YouTube quick-search/play, weather + calendar read cards.
 
