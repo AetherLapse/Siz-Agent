@@ -197,6 +197,11 @@ controls. If a search only opens an app, tap the result there.
 - Device verification and tuning of direct-action chains / planner receipts (integration build)
 - Local speech recognition for commands (roadmap; Android speech recognition today)
 - Liquid Glass refinements and device testing
+- **Connectors in Settings (planned)** — opt-in connections to famous apps and their
+  servers/feeds, so Siz can work with real context instead of only driving the screen:
+  news feeds, GitHub, Reddit, Quora, Pinterest, Instagram, and more. Each connector
+  would be connected and disconnected by the user in Settings with its own permissions;
+  nothing connects by default, and write/post actions would still stop for confirmation.
 
 Already in preview: local/LAN model endpoint, local OCR, install-by-voice (exact listing for known apps), persistent + session memory, selectable TTS voices, YouTube quick-search/play, weather + calendar read cards.
 
