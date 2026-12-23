@@ -236,6 +236,31 @@ controls. If a search only opens an app, tap the result there.
   returning card data. Confirmations stay inside the card/output box, card actions are
   tappable, and plain text remains the fallback when a result has no card form. (Weather
   and calendar read cards already exist in preview; this generalises them to any output.)
+  This is not only for short command results: a normal question gets a rich reply too —
+  e.g. "why is the sky blue?" should answer with the explanation text **and** relevant
+  images inside the reply card, not text alone. Replies do not have to be short: when a
+  reply is long, the card **expands upward** to fit it instead of clipping/truncating the
+  text, so the full answer (text, images, and actions) stays readable in place.
+- **Input/output UI rework (planned)** — remove the transparency from the input/output
+  (pill + output box) UI and replace it with a better feature surface: a solid, readable
+  surface carrying the rich cards above (text + images, upward-expanding for long
+  replies, tappable actions, confirmations inside the card), instead of see-through
+  text over whatever app is behind it.
+- **Clipboard read-back verification (known issue, to fix)** — from device diagnostics
+  on 2026-12-23 (v0.9.63-beta): for "search for latest research regarding quantum energy
+  and copy link of any publication or blog", the Google search ran and the clipboard
+  **did** end up containing the search URL, but Siz reported "results verified but
+  clipboard read-back failed; nothing bound, never paste unverified" and treated the
+  copy as failed. The planner then spent its remaining turns tapping targets that were
+  not in the visible labels ("Recent research and blogs at the intersection of quantum
+  computing and energy", "News"), repeating them after "no visible effect" receipts,
+  and stopped after repeated failures. Likely cause to verify on device: Android
+  restricts clipboard reads for apps that are not in the foreground / do not have input
+  focus, so the write can succeed while the immediate read-back returns nothing. Fix
+  direction: do not treat a failed read-back as proof the copy failed (re-check when
+  Siz is foregrounded/focused, or bind the value Siz itself just wrote instead of
+  re-reading it), and the planner must only tap controls that are actually in the
+  visible labels and must not repeat a tap that already returned "no visible effect".
 
 - **Main app screen redesign (planned)** — a redesign of Siz's main app screen around the
   mascot, opening on chats as today. Design direction (layout sketch below, not yet in the
