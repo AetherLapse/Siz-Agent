@@ -12,7 +12,6 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import androidx.appcompat.widget.SwitchCompat
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.core.widget.doAfterTextChanged
@@ -27,6 +26,7 @@ class SizAppShell(
     private val wakeChanged: () -> Unit,
 ) {
     private val density = context.resources.displayMetrics.density
+    private val palette = SizTheme.palette(context)
     private fun px(value: Int) = (value * density).toInt()
     val root = FrameLayout(context)
     val contentArea = FrameLayout(context)
@@ -37,7 +37,7 @@ class SizAppShell(
     private val dock = LinearLayout(context).apply { setPadding(px(6), px(6), px(6), px(6)) }
     private val indicator = View(context).apply {
         background = GradientDrawable().apply {
-            setColor(0x30FFFFFF)
+            setColor(palette.ghost)
             cornerRadius = px(25).toFloat()
         }
     }
@@ -60,10 +60,10 @@ class SizAppShell(
     private val prefs = context.getSharedPreferences("siz", 0)
     private val steps = mutableListOf<LinearLayout>()
     private enum class Branch(val label: String, val description: String) {
-        APP("App Settings", "Glass and appearance"),
+        APP("App Settings", "Glass, appearance and overlay pill"),
         SIZ("Siz Settings", "Activation, permissions, music and diagnostics"),
         API("API/LLM Settings", "Models, endpoints and API keys"),
-        CHAT("Chat Settings", "Messages and timestamps"),
+        CHAT("Chat Settings", "Messages, drafts and history"),
         CREDITS("Credits", "About Siz and open source tools"),
     }
     private val menu = column()
@@ -89,14 +89,14 @@ class SizAppShell(
     private fun title(value: String) = TextView(context).apply {
         text = value
         textSize = 24f
-        setTextColor(Color.WHITE)
+        setTextColor(palette.textPrimary)
         setTypeface(typeface, Typeface.BOLD)
         setPadding(0, px(6), 0, px(14))
     }
     private fun caption(value: String) = TextView(context).apply {
         text = value
         textSize = 14f
-        setTextColor(0xFFDBD9E9.toInt())
+        setTextColor(palette.textSecondary)
     }
 
     private fun LinearLayout.card(vararg items: View) {
@@ -199,8 +199,8 @@ class SizAppShell(
         hint = label
         setText(value)
         setSingleLine()
-        setTextColor(Color.WHITE)
-        setHintTextColor(0xFFBABACB.toInt())
+        setTextColor(palette.textPrimary)
+        setHintTextColor(palette.textSecondary)
         textSize = 16f
         inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         background = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.bg_input)
@@ -267,7 +267,7 @@ class SizAppShell(
         Branch.entries.forEach { item ->
             val labels = column().apply {
                 addView(caption(item.label).apply {
-                    setTextColor(Color.WHITE)
+                    setTextColor(palette.textPrimary)
                     textSize = 17f
                     setTypeface(typeface, Typeface.BOLD)
                 })
@@ -287,15 +287,84 @@ class SizAppShell(
                 setOnClickListener { openBranch(item) }
             }, gap())
         }
-        menu.addView(caption("Made by Vinayak Raj").apply {
+        menu.addView(caption("Designed / Developed by Vinayak Raj").apply {
             gravity = Gravity.CENTER
             setPadding(0, px(14), 0, px(12))
         })
-        sections.getValue(Branch.APP).card(preference("Glass UI", "Use translucent panels and refracted edges.",
-            GlassPrefs.enabled(context)) {
-            GlassPrefs.setEnabled(context, it)
-            updateGlass(root)
-        })
+        sections.getValue(Branch.APP).card(
+            choicePreference("Theme", "System, Light or Dark red/black/white glass. Applies to the app now and the overlay next time it appears.",
+                SizTheme.labels, { SizTheme.mode(context) }) {
+                prefs.edit().putInt(SizTheme.PREF, it).apply()
+                context.recreate()
+            },
+            preference("Glass UI", "Use translucent panels and refracted edges.",
+                GlassPrefs.enabled(context)) {
+                GlassPrefs.setEnabled(context, it)
+                updateGlass(root)
+            },
+            choicePreference("Glass intensity", "How strong the glass panels look.",
+                SizSettings.glassIntensityLabels, { GlassPrefs.intensity(context) }) {
+                GlassPrefs.setIntensity(context, it)
+                updateGlass(root)
+            },
+            choicePreference("Overlay pill size", "Width of the floating listener pill. Applies next time it appears.",
+                SizSettings.overlayPillSizeLabels,
+                { SizSettings.overlayPillSizeIndex(prefs.getInt(SizSettings.OVERLAY_PILL_SIZE, SizSettings.DEFAULT_OVERLAY_PILL_SIZE)) }) {
+                prefs.edit().putInt(SizSettings.OVERLAY_PILL_SIZE, it).apply()
+            },
+        )
+        assistant.addView(section("ANSWERS & LISTENING"))
+        assistant.card(
+            preference("Speak answers", "Read spoken answers aloud when Siz replies by voice.",
+                prefs.getBoolean(SizSettings.SPEAK_ANSWERS, false)) {
+                prefs.edit().putBoolean(SizSettings.SPEAK_ANSWERS, it).apply()
+            },
+            preference("Persistent memory", "Keep facts you explicitly ask Siz to remember across sessions. Say “remember that…”, “what do you remember” or “forget…”.",
+                prefs.getBoolean(SizSettings.PERSISTENT_MEMORY, true)) {
+                prefs.edit().putBoolean(SizSettings.PERSISTENT_MEMORY, it).apply()
+            },
+            voicePreference(),
+            choicePreference("Voice speed", "How fast Siz speaks answers aloud.",
+                SizSettings.ttsRateLabels,
+                { SizSettings.ttsRateIndex(prefs.getInt(SizSettings.TTS_RATE, SizSettings.DEFAULT_TTS_RATE)) }) {
+                prefs.edit().putInt(SizSettings.TTS_RATE, it).apply()
+            },
+            choicePreference("Voice pitch", "How high or low Siz's speaking voice is.",
+                SizSettings.ttsPitchLabels,
+                { SizSettings.ttsPitchIndex(prefs.getInt(SizSettings.TTS_PITCH, SizSettings.DEFAULT_TTS_PITCH)) }) {
+                prefs.edit().putInt(SizSettings.TTS_PITCH, it).apply()
+            },
+            actionPreference("Clear memories", "Delete every fact Siz was asked to remember.", danger = true) {
+                PersistentMemoryStore(context).clear()
+                android.widget.Toast.makeText(context, "Memories cleared", android.widget.Toast.LENGTH_SHORT).show()
+            },
+            preference("Suggestion chips", "Show suggested commands when Siz starts listening.",
+                prefs.getBoolean(SizSettings.SHOW_SUGGESTIONS, true)) {
+                prefs.edit().putBoolean(SizSettings.SHOW_SUGGESTIONS, it).apply()
+            },
+            preference("Haptics on wake", "Vibrate briefly when Siz starts listening.",
+                prefs.getBoolean(SizSettings.HAPTICS_ON_WAKE, false)) {
+                prefs.edit().putBoolean(SizSettings.HAPTICS_ON_WAKE, it).apply()
+            },
+            choicePreference("Planner max turns", "How many planning steps Siz may take before stopping a task.",
+                SizSettings.plannerTurnChoices.map { "$it turns" },
+                { SizSettings.plannerTurnsIndex(prefs.getInt(SizSettings.PLANNER_MAX_TURNS, SizSettings.DEFAULT_PLANNER_TURNS)) }) {
+                prefs.edit().putInt(SizSettings.PLANNER_MAX_TURNS, SizSettings.plannerTurnChoices[it]).apply()
+            },
+        )
+        // Manual weather-city fallback for users who skip the location permission.
+        val weatherCity = field("Weather city", prefs.getString(WeatherPrefs.CITY_KEY, "").orEmpty())
+        val weatherStatus = caption("Used for \u201cweather today\u201d when coarse location is off or unavailable.")
+        val saveWeatherCity = BeamButton(context).apply {
+            text = "Save weather city"
+            setOnClickListener {
+                val city = weatherCity.text.toString().trim()
+                prefs.edit().putString(WeatherPrefs.CITY_KEY, city).apply()
+                weatherStatus.text = if (city.isBlank()) "Weather city cleared."
+                    else "Weather will use $city when location is unavailable."
+            }
+        }
+        sections.getValue(Branch.APP).card(caption("Weather city"), weatherCity, weatherStatus, saveWeatherCity)
         assistant.addView(section("MUSIC"))
         assistant.addView(AppGlass(context, defaultPlayerRow()), gap().apply { height = px(76) })
         assistant.addView(section("DIAGNOSTICS"))
@@ -315,23 +384,45 @@ class SizAppShell(
                 android.widget.Toast.makeText(context, feedback.text, android.widget.Toast.LENGTH_SHORT).show()
             }
         }
-        listOf(binding.apiKeyInput, binding.youtubeApiKeyInput, binding.jevApiKeyInput).forEach {
+        listOf(binding.apiKeyInput, binding.youtubeApiKeyInput).forEach {
             val form = it.parent as ViewGroup
             (form.parent as ViewGroup).removeView(form)
             api.addView(AppGlass(context, form), gap())
         }
-        sections.getValue(Branch.CHAT).card(
-            preference("Show timestamps", "Show the time below each message.", prefs.getBoolean("chatTimes", true)) {
-                prefs.edit().putBoolean("chatTimes", it).apply()
+        fun chatPreference(title: String, explanation: String, key: String, default: Boolean) =
+            preference(title, explanation, prefs.getBoolean(key, default)) {
+                prefs.edit().putBoolean(key, it).apply()
                 chat.reloadAppearance()
-            },
-            preference("Larger text", "Increase the text size in conversations.", prefs.getBoolean("chatLarge", false)) {
-                prefs.edit().putBoolean("chatLarge", it).apply()
-                chat.reloadAppearance()
-            },
-        )
+                chat.applyChatSettings()
+            }
+        sections.getValue(Branch.CHAT).apply {
+            card(
+                chatPreference("Show timestamps", "Show the time below each message.", SizSettings.CHAT_TIMES, true),
+                chatPreference("Larger text", "Increase the text size in conversations.", SizSettings.CHAT_LARGE, false),
+                chatPreference("Enter to send", "Off lets Enter add a new line instead.", SizSettings.CHAT_ENTER_TO_SEND, true),
+                chatPreference("Keep drafts", "Remember unsent text in each chat.", SizSettings.CHAT_KEEP_DRAFT, true),
+                chatPreference("Auto-scroll", "Jump to the newest message as replies arrive.", SizSettings.CHAT_AUTO_SCROLL, true),
+                chatPreference("Show command actions", "Show voice command outcomes inside chats.", SizSettings.CHAT_SHOW_ACTIONS, true),
+                chatPreference("Resume last chat", "Open your most recent conversation when Siz starts.", SizSettings.CHAT_RESUME_LAST, false),
+                chatPreference("Speak replies", "Read chat replies aloud.", SizSettings.CHAT_SPEAK_REPLIES, false),
+            )
+            card(
+                actionPreference("Export chats", "Share all conversations as plain text.") { exportChats() },
+                actionPreference("Clear chat history", "Delete every conversation. This cannot be undone.", danger = true) {
+                    AlertDialog.Builder(context)
+                        .setTitle("Clear chat history?")
+                        .setMessage("Every conversation will be deleted. This cannot be undone.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Clear") { _, _ ->
+                            chat.clearHistory()
+                            android.widget.Toast.makeText(context, "Chat history cleared", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                        .show()
+                },
+            )
+        }
         sections.getValue(Branch.CREDITS).apply {
-            card(title("Siz"), caption("Made by Vinayak Raj"), binding.versionLabel, caption("MIT License"))
+            card(title("Siz"), caption("Designed / Developed by Vinayak Raj"), binding.versionLabel, caption("MIT License"))
             card(caption("Thinking Orbs · Jakub Antalik"), caption("Liquid Glass · QWEA0"), caption("Keyword spotting · sherpa-onnx"))
         }
     }
@@ -405,7 +496,7 @@ class SizAppShell(
 
     private fun section(name: String) = TextView(context).apply {
         text = name
-        setTextColor(Color.WHITE)
+        setTextColor(palette.textPrimary)
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         textSize = 13f
         letterSpacing = .12f
@@ -419,7 +510,7 @@ class SizAppShell(
             setPadding(px(16), 0, px(16), 0)
             addView(TextView(context).apply {
                 text = "Default player"
-                setTextColor(Color.WHITE)
+                setTextColor(palette.textPrimary)
                 textSize = 16f
             })
             addView(defaultPlayerSubtitle)
@@ -454,10 +545,10 @@ class SizAppShell(
             gravity = Gravity.CENTER_VERTICAL
             addView(TextView(context).apply {
                 text = title
-                setTextColor(Color.WHITE)
+                setTextColor(palette.textPrimary)
                 textSize = 16f
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(SwitchCompat(context).apply {
+            addView(SizSwitch(context).apply {
                 contentDescription = title
                 isChecked = checked
                 setOnCheckedChangeListener { _, enabled -> onToggle(enabled) }
@@ -466,8 +557,140 @@ class SizAppShell(
         addView(TextView(context).apply {
             text = explanation
             textSize = 13f
-            setTextColor(0xFFB9B6C4.toInt())
+            setTextColor(palette.textSecondary)
         })
+    }
+
+    private fun choicePreference(
+        title: String,
+        explanation: String,
+        choices: List<String>,
+        selected: () -> Int,
+        onSelect: (Int) -> Unit,
+    ) = column().apply {
+        val value = caption(choices[selected().coerceIn(choices.indices)]).apply {
+            setTextColor(palette.textPrimary)
+            setTypeface(typeface, Typeface.BOLD)
+        }
+        addView(LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = px(48)
+            addView(TextView(context).apply {
+                text = title
+                setTextColor(palette.textPrimary)
+                textSize = 16f
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(value)
+        })
+        addView(TextView(context).apply {
+            text = explanation
+            textSize = 13f
+            setTextColor(palette.textSecondary)
+        })
+        isFocusable = true
+        contentDescription = title
+        setOnClickListener {
+            AlertDialog.Builder(context)
+                .setTitle(title)
+                .setSingleChoiceItems(choices.toTypedArray(), selected()) { dialog, index ->
+                    onSelect(index)
+                    value.text = choices[index]
+                    dialog.dismiss()
+                }
+                .show()
+        }
+    }
+
+    /** Voice picker backed by the phone's TTS engine; selecting previews the voice. */
+    private fun voicePreference() = column().apply {
+        val value = caption(prefs.getString(SizSettings.TTS_VOICE, "").orEmpty()
+            .ifBlank { "System default" }).apply {
+            setTextColor(palette.textPrimary)
+            setTypeface(typeface, Typeface.BOLD)
+        }
+        addView(LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = px(48)
+            addView(TextView(context).apply {
+                text = "Speaking voice"
+                setTextColor(palette.textPrimary)
+                textSize = 16f
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(value)
+        })
+        addView(TextView(context).apply {
+            text = "Pick any voice your phone's speech engine offers. Tap one to hear it."
+            textSize = 13f
+            setTextColor(palette.textSecondary)
+        })
+        isFocusable = true
+        contentDescription = "Speaking voice"
+        setOnClickListener {
+            var engine: android.speech.tts.TextToSpeech? = null
+            engine = android.speech.tts.TextToSpeech(context) { status ->
+                val tts = engine ?: return@TextToSpeech
+                if (status != android.speech.tts.TextToSpeech.SUCCESS) {
+                    android.widget.Toast.makeText(context, "Speech engine unavailable", android.widget.Toast.LENGTH_SHORT).show()
+                    return@TextToSpeech
+                }
+                val voices = VoiceOutput.availableVoices(tts)
+                if (voices.isEmpty()) {
+                    android.widget.Toast.makeText(context, "No voices offered by this speech engine", android.widget.Toast.LENGTH_SHORT).show()
+                    return@TextToSpeech
+                }
+                val labels = listOf("System default") + voices.map { VoiceOutput.label(it) }
+                val current = prefs.getString(SizSettings.TTS_VOICE, "").orEmpty()
+                val selected = (voices.indexOfFirst { it.name == current } + 1).coerceAtLeast(0)
+                AlertDialog.Builder(context)
+                    .setTitle("Speaking voice")
+                    .setSingleChoiceItems(labels.toTypedArray(), selected) { dialog, index ->
+                        val name = if (index == 0) "" else voices[index - 1].name
+                        prefs.edit().putString(SizSettings.TTS_VOICE, name).apply()
+                        value.text = name.ifBlank { "System default" }
+                        VoiceOutput.speak(tts, prefs, "Hi, I'm Siz. This is my voice.", "voice-preview")
+                        dialog.dismiss()
+                    }
+                    .setNegativeButton("Close", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun actionPreference(
+        title: String,
+        explanation: String,
+        danger: Boolean = false,
+        onClick: () -> Unit,
+    ) = column().apply {
+        addView(TextView(context).apply {
+            text = title
+            setTextColor(if (danger) palette.danger else palette.textPrimary)
+            textSize = 16f
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = px(48)
+        })
+        addView(TextView(context).apply {
+            text = explanation
+            textSize = 13f
+            setTextColor(palette.textSecondary)
+        })
+        isFocusable = true
+        contentDescription = title
+        setOnClickListener { onClick() }
+    }
+
+    private fun exportChats() {
+        val text = chat.exportText()
+        if (text == null) {
+            android.widget.Toast.makeText(context, "No conversations to export yet", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(android.content.Intent.EXTRA_SUBJECT, "Siz chats")
+            putExtra(android.content.Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(android.content.Intent.createChooser(send, "Export chats"))
     }
 
     private fun buildCommands(list: LinearLayout) {
@@ -515,7 +738,7 @@ class SizAppShell(
                 setPadding(px(18), px(12), px(16), px(12))
                 minimumHeight = px(60)
                 addView(caption(group).apply {
-                    setTextColor(Color.WHITE)
+                    setTextColor(palette.textPrimary)
                     textSize = 17f
                     typeface = Typeface.DEFAULT_BOLD
                 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -563,14 +786,14 @@ class SizAppShell(
                 if (!batches.hasNext()) return
                 val recipes = column()
                 batches.next().forEachIndexed { index, skill ->
-                    if (index > 0) recipes.addView(View(context).apply { setBackgroundColor(0x22FFFFFF) },
+                    if (index > 0) recipes.addView(View(context).apply { setBackgroundColor(palette.divider) },
                         LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
                             marginStart = px(16)
                             marginEnd = px(16)
                         })
                     val labels = column().apply {
                         addView(caption(skill.example).apply {
-                            setTextColor(Color.WHITE)
+                            setTextColor(palette.textPrimary)
                             textSize = 16f
                         })
                         addView(caption(skill.requirement).apply {

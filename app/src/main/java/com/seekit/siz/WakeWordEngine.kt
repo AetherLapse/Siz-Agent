@@ -35,7 +35,14 @@ class WakeWordEngine(
     private fun phrase() = prefs.getString(WakePhrase.KEY, WakePhrase.DEFAULT) ?: WakePhrase.DEFAULT
     private fun streamFor(kws: KeywordSpotter, phrase: String): OnlineStream =
         if (phrase == WakePhrase.DEFAULT) kws.createStream()
-        else kws.createStream(WakePhrase.tokens(phrase, vocabulary) + " :1.5 #0.25 @CUSTOM")
+        else runCatching {
+            kws.createStream(WakePhrase.tokens(phrase, vocabulary) + " :2.0 #0.20 @CUSTOM")
+        }.getOrElse { error ->
+            // A phrase that cannot be segmented must not kill the worker:
+            // fall back to the default keyword and surface the error.
+            main.post { onError(error) }
+            kws.createStream()
+        }
 
     private val lock = Any()
     private val main = Handler(Looper.getMainLooper())
@@ -101,7 +108,7 @@ class WakeWordEngine(
                         keywordsFile = "$MODEL_DIR/keywords.txt",
                         keywordsScore = 1.5f,
                         keywordsThreshold = 0.25f,
-                        numTrailingBlanks = 0,
+                        numTrailingBlanks = 1,
                     ),
                 )
             } else {
@@ -138,25 +145,40 @@ class WakeWordEngine(
 
             recorder.startRecording()
             val pcm = ShortArray(SAMPLES_PER_READ)
+            // Reused every 100ms read instead of allocating a FloatArray per
+            // chunk for the whole time Siz sleeps. acceptWaveform copies
+            // synchronously into the native feature extractor.
+            val samples = FloatArray(SAMPLES_PER_READ)
+            var readsSincePhraseCheck = PHRASE_CHECK_READS
             while (running && !released) {
                 val count = recorder.read(pcm, 0, pcm.size)
                 if (count <= 0) {
-                    if (running) Thread.yield()
+                    // Back off on device errors instead of busy-spinning.
+                    if (running) runCatching { Thread.sleep(20) }
                     continue
                 }
-                val requested = phrase()
-                if (requested != activePhrase) {
-                    val replacement = streamFor(kws, requested)
-                    stream?.release()
-                    stream = replacement
-                    activePhrase = requested
+                // Prefs lookup 1x/s, not 10x/s: a phrase change taking up
+                // to a second to apply is invisible next to saving it.
+                if (++readsSincePhraseCheck >= PHRASE_CHECK_READS) {
+                    readsSincePhraseCheck = 0
+                    val requested = phrase()
+                    if (requested != activePhrase) {
+                        val replacement = streamFor(kws, requested)
+                        stream?.release()
+                        stream = replacement
+                        activePhrase = requested
+                    }
                 }
                 val active = checkNotNull(stream)
-                active.acceptWaveform(FloatArray(count) { pcm[it] / 32768.0f }, SAMPLE_RATE)
+                for (i in 0 until count) samples[i] = pcm[i] / 32768.0f
+                active.acceptWaveform(
+                    if (count == samples.size) samples else samples.copyOf(count),
+                    SAMPLE_RATE,
+                )
                 while (running && kws.isReady(active)) {
                     kws.decode(active)
                     val keyword = kws.getResult(active).keyword
-                    if (keyword.isNotBlank() && (activePhrase == WakePhrase.DEFAULT || keyword == "CUSTOM")) {
+                    if (keyword.isNotBlank()) {
                         running = false
                         detected = true
                         break
@@ -187,5 +209,6 @@ class WakeWordEngine(
         private const val MODEL_DIR = "kws"
         private const val SAMPLE_RATE = 16_000
         private const val SAMPLES_PER_READ = 1_600 // 100 ms
+        private const val PHRASE_CHECK_READS = 10 // re-read wake phrase 1x/s
     }
 }

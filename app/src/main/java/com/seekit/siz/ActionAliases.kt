@@ -28,7 +28,8 @@ object ActionAliases {
 
     data class Match(val entry: Entry, val score: Double, val canonical: String)
 
-    private val entries: List<Entry> = listOf(
+    /** Internal so [CapabilityCatalog] can project local commands from code instead of prose. */
+    internal val entries: List<Entry> = listOf(
         Entry("back", Target.Command(VoiceCommand.Back),
             listOf("back", "go back", "navigate back", "previous screen", "back button")),
         Entry("home", Target.Command(VoiceCommand.Home),
@@ -89,18 +90,25 @@ object ActionAliases {
     /** Similarity floor. Below this a phrase is a different sentence, not a slurred alias. */
     const val THRESHOLD = 0.74
 
+    private val nonWord = Regex("""[^\p{L}\p{N}\s']""")
+    private val whitespace = Regex("""\s+""")
+
     fun normalize(raw: String): String = raw.lowercase()
-        .replace(Regex("""[^\p{L}\p{N}\s']"""), " ")
-        .replace(Regex("""\s+"""), " ")
+        .replace(nonWord, " ")
+        .replace(whitespace, " ")
         .trim()
 
     fun tokens(raw: String): List<String> =
         normalize(raw).split(' ').filter { it.isNotBlank() && it !in filler }
 
+    // Alias tokens are constant: tokenize once, not on every match() call.
+    private val aliasTokens: List<List<Pair<String, List<String>>>> =
+        entries.map { entry -> entry.aliases.map { alias -> alias to tokens(alias) } }
+
     /** Dice coefficient over tokens, with a character-level fallback for one-word near misses. */
-    fun similarity(query: String, alias: String): Double {
-        val q = tokens(query)
-        val a = tokens(alias)
+    fun similarity(query: String, alias: String): Double = similarity(tokens(query), tokens(alias))
+
+    private fun similarity(q: List<String>, a: List<String>): Double {
         if (q.isEmpty() || a.isEmpty()) return 0.0
         if (q == a) return 1.0
         val qSet = q.toSet()
@@ -138,12 +146,12 @@ object ActionAliases {
 
     /** Best alias above [THRESHOLD], or null when the phrase belongs to another tier. */
     fun match(raw: String): Match? {
-        val query = tokens(raw).joinToString(" ")
+        val query = tokens(raw)
         if (query.isEmpty()) return null
         var best: Match? = null
-        for (entry in entries) {
-            for (alias in entry.aliases) {
-                val score = similarity(query, alias)
+        for ((index, entry) in entries.withIndex()) {
+            for ((alias, aliasTokenList) in aliasTokens[index]) {
+                val score = similarity(query, aliasTokenList)
                 if (score < THRESHOLD) continue
                 val candidate = Match(entry, score, alias)
                 if (best == null || candidate.score > best.score) best = candidate

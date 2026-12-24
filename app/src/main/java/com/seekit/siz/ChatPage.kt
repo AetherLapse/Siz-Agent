@@ -10,6 +10,7 @@ import android.icu.text.RelativeDateTimeFormatter
 import android.icu.text.RelativeDateTimeFormatter.Direction
 import android.icu.text.RelativeDateTimeFormatter.RelativeUnit
 import android.os.Bundle
+import android.speech.tts.TextToSpeech
 import android.text.InputType
 import android.text.TextUtils
 import android.text.format.DateUtils
@@ -29,6 +30,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import com.seekit.siz.ChatThreads.Message
@@ -46,6 +48,15 @@ internal class ChatPage(
     private val onThreadChanged: (Boolean) -> Unit,
 ) : FrameLayout(activity), DefaultLifecycleObserver {
     private val appContext = context.applicationContext
+    private val palette = SizTheme.palette(context)
+    private val TITLE = palette.textPrimary
+    private val MUTED = palette.textSecondary
+    private val SUBTLE = palette.textSecondary
+    private val TIMESTAMP = palette.textSecondary
+    private val SEPARATOR = palette.textSecondary
+    private val INK = palette.onAccent
+    private val ACCENT = palette.accentDeep
+    private val ACTION = palette.accent
     private val appearance = context.getSharedPreferences("siz", 0)
     private val store = ChatStore(appContext)
     private val planner = PlannerClient(appContext)
@@ -53,6 +64,10 @@ internal class ChatPage(
     private val timeFormat = DateTimeFormatter.ofPattern("HH:mm")
     private val dayFormat = DateTimeFormatter.ofPattern("d MMM")
     private var threadId: String? = savedState?.getString("chatThreadId")
+        ?: if (appearance.getBoolean(SizSettings.CHAT_RESUME_LAST, false)) store.list().firstOrNull()?.id else null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var pendingSpeech: String? = null
     val hasOpenThread: Boolean get() = threadId != null
 
     private var displayedMessages = emptyList<Message>()
@@ -70,7 +85,8 @@ internal class ChatPage(
         addView(messages, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
             val oldHeight = oldBottom - oldTop
-            if (oldHeight > 0 && bottom - top < oldHeight && scrollY + oldHeight >= messages.height) {
+            if (appearance.getBoolean(SizSettings.CHAT_AUTO_SCROLL, true) &&
+                oldHeight > 0 && bottom - top < oldHeight && scrollY + oldHeight >= messages.height) {
                 scrollTo(0, messages.height)
             }
         }
@@ -86,12 +102,20 @@ internal class ChatPage(
         textSize = 16f
         background = null
         setPadding(dp(8), 0, dp(8), 0)
-        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        setSingleLine()
-        imeOptions = EditorInfo.IME_ACTION_SEND
+        minimumHeight = dp(44)
         setText(savedState?.getString("chatDraft"))
+        doAfterTextChanged { text ->
+            val id = threadId
+            if (id != null && appearance.getBoolean(SizSettings.CHAT_KEEP_DRAFT, true)) {
+                val editor = appearance.edit()
+                if (text.isNullOrBlank()) editor.remove(SizSettings.CHAT_DRAFT_PREFIX + id)
+                else editor.putString(SizSettings.CHAT_DRAFT_PREFIX + id, text.toString())
+                editor.apply()
+            }
+        }
         setOnEditorActionListener { _, actionId, event ->
             when {
+                !appearance.getBoolean(SizSettings.CHAT_ENTER_TO_SEND, true) -> false
                 actionId == EditorInfo.IME_ACTION_SEND && event == null -> {
                     sendMessage()
                     true
@@ -121,6 +145,8 @@ internal class ChatPage(
         isFocusableInTouchMode = true
         addView(listPane, LayoutParams(MATCH_PARENT, MATCH_PARENT))
         addView(threadPane, LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        applyComposerMode()
+        if (input.text.isNullOrEmpty()) restoreDraft()
         showCurrentPane()
     }
 
@@ -131,6 +157,10 @@ internal class ChatPage(
 
     override fun onStop(owner: LifecycleOwner) {
         store.unregister(historyListener)
+        stopSpeaking()
+        tts?.shutdown()
+        tts = null
+        ttsReady = false
     }
 
     fun saveState(outState: Bundle) {
@@ -155,6 +185,89 @@ internal class ChatPage(
         displayedToday = null
     }
 
+    /** Re-reads composer/draft/speech preferences after a settings toggle. */
+    fun applyChatSettings() {
+        applyComposerMode()
+        if (!appearance.getBoolean(SizSettings.CHAT_KEEP_DRAFT, true)) clearDrafts()
+        if (!appearance.getBoolean(SizSettings.CHAT_SPEAK_REPLIES, false)) stopSpeaking()
+    }
+
+    fun clearHistory() {
+        stopSpeaking()
+        threadId = null
+        store.clearAll()
+        clearDrafts()
+        input.setText("")
+        displayedMessages = emptyList()
+        displayedDay = null
+        displayedToday = null
+        messages.removeAllViews()
+        showCurrentPane()
+        refresh()
+    }
+
+    /** Plain-text export of every non-empty conversation, or null when there is nothing to export. */
+    fun exportText(): String? {
+        val threads = store.list().filter { it.messages.isNotEmpty() }
+        if (threads.isEmpty()) return null
+        val format = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+        val zone = ZoneId.systemDefault()
+        return ChatThreads.export(threads) { at -> format.format(Instant.ofEpochMilli(at).atZone(zone)) }
+    }
+
+    private fun applyComposerMode() {
+        val enterToSend = appearance.getBoolean(SizSettings.CHAT_ENTER_TO_SEND, true)
+        val selection = input.selectionStart.coerceAtLeast(0)
+        input.setSingleLine(enterToSend)
+        input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+            if (enterToSend) 0 else InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        input.maxLines = if (enterToSend) 1 else 4
+        input.imeOptions = if (enterToSend) EditorInfo.IME_ACTION_SEND else EditorInfo.IME_ACTION_NONE
+        input.gravity = Gravity.START or if (enterToSend) Gravity.CENTER_VERTICAL else Gravity.TOP
+        input.setSelection(selection.coerceAtMost(input.text.length))
+    }
+
+    private fun restoreDraft() {
+        val id = threadId ?: return
+        val draft = if (appearance.getBoolean(SizSettings.CHAT_KEEP_DRAFT, true)) {
+            appearance.getString(SizSettings.CHAT_DRAFT_PREFIX + id, "").orEmpty()
+        } else ""
+        input.setText(draft)
+        input.setSelection(input.text.length)
+    }
+
+    private fun clearDrafts() {
+        val editor = appearance.edit()
+        appearance.all.keys.filter { it.startsWith(SizSettings.CHAT_DRAFT_PREFIX) }
+            .forEach { editor.remove(it) }
+        editor.apply()
+    }
+
+    private fun speakReply(text: String) {
+        if (!appearance.getBoolean(SizSettings.CHAT_SPEAK_REPLIES, false)) return
+        if (tts == null) {
+            tts = TextToSpeech(appContext) { status ->
+                ttsReady = status == TextToSpeech.SUCCESS
+                if (ttsReady) {
+                    tts?.language = Locale.getDefault()
+                    tts?.let { VoiceOutput.apply(it, appearance) }
+                    pendingSpeech?.let { speakNow(it) }
+                }
+                pendingSpeech = null
+            }
+        }
+        if (ttsReady) speakNow(text) else pendingSpeech = text
+    }
+
+    private fun speakNow(text: String) {
+        tts?.let { VoiceOutput.speak(it, appearance, text, "chat-reply") }
+    }
+
+    private fun stopSpeaking() {
+        pendingSpeech = null
+        tts?.stop()
+    }
+
     fun refresh() {
         val id = threadId
         if (id == null) refreshList() else refreshThread(id)
@@ -162,7 +275,7 @@ internal class ChatPage(
 
     private fun openThread(id: String) {
         threadId = id
-        input.setText("")
+        restoreDraft()
         displayedMessages = emptyList()
         displayedDay = null
         displayedToday = null
@@ -212,7 +325,7 @@ internal class ChatPage(
             val card = column().apply { setPadding(dp(16), dp(13), dp(16), dp(13)) }
             val glass = AppGlass(context, card).apply {
                 isFocusable = true
-                foreground = RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), null, rounded(android.graphics.Color.WHITE, 22))
+                foreground = RippleDrawable(ColorStateList.valueOf(palette.ghost), null, rounded(palette.textPrimary, 22))
                 setOnClickListener { openThread(thread.id) }
             }
             val heading = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -245,7 +358,7 @@ internal class ChatPage(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), dp(6), dp(6), dp(6))
         }
-        composer.addView(input, LinearLayout.LayoutParams(0, dp(44), 1f))
+        composer.addView(input, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         composer.addView(send, LinearLayout.LayoutParams(dp(44), dp(44)))
         val composerGlass = AppGlass(context, composer, 28)
         addView(composerGlass, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
@@ -263,8 +376,15 @@ internal class ChatPage(
             return
         }
         input.setText("")
+        PersistentMemoryLogic.parse(question)?.let { command ->
+            val reply = PersistentMemoryStore(appContext).execute(command)
+            saveReply(store, id, Role.ANSWER, reply)
+            speakReply(reply)
+            return
+        }
         MathQuestion.answer(question)?.let { answer ->
             saveReply(store, id, Role.ANSWER, answer.text)
+            speakReply(answer.text)
             return
         }
 
@@ -275,20 +395,43 @@ internal class ChatPage(
         val main = ContextCompat.getMainExecutor(appContext)
         io.execute {
             val answer = runCatching {
-                val sources = if (!planner.local && query != null) {
-                    WebSearchClient.sourcesBlock(WebSearchClient.search(query))
-                } else "(no results)"
-                planner.answer(question, sources, history).getOrThrow()
+                when {
+                    // Small talk wins even inside a factual thread ("how are you?" after a price question).
+                    AnswerIntent.isConversational(question) -> planner.chat(question, history).getOrThrow()
+                    // Crypto fast path: live keyless price, no model, no snippet lottery.
+                    query != null -> CryptoClient.answerFor(query) ?: factualAnswer(planner, question, query, history)
+                    // Small talk / opinions / capability questions, and anything non-factual: plain chat.
+                    // Chat cannot run phone commands, so the default here is conversation, never search.
+                    else -> planner.chat(question, history).getOrThrow()
+                }
             }
             main.execute {
                 answer.fold(
-                    onSuccess = { saveReply(store, id, Role.ANSWER, it) },
+                    onSuccess = {
+                        saveReply(store, id, Role.ANSWER, it)
+                        speakReply(it)
+                    },
                     onFailure = {
                         saveReply(store, id, Role.ERROR, "Couldn’t reach the planner. Check the endpoint and key in settings.")
                     },
                 )
             }
         }
+    }
+
+    /**
+     * Factual route: search + sourced answer. Empty search or an unconfirmed answer becomes an honest
+     * fallback (what was found + next step), never a bare "couldn't find". Local models keep the old
+     * no-live-web answer path, since snippets are not sent to them.
+     */
+    private fun factualAnswer(planner: PlannerClient, question: String, query: String, history: String): String {
+        if (planner.local) return planner.answer(question, "(no results)", history).getOrThrow()
+        val results = WebSearchClient.search(query)
+        if (results.isEmpty()) return WebSearchClient.fallbackMessage(query, results, canOpenSearch = false)
+        val text = planner.answer(question, WebSearchClient.sourcesBlock(results), history).getOrThrow()
+        return if (WebSearchClient.looksUnconfirmed(text)) {
+            WebSearchClient.fallbackMessage(query, results, canOpenSearch = false)
+        } else text
     }
 
     private fun refreshThread(id: String) {
@@ -301,6 +444,7 @@ internal class ChatPage(
         send.isEnabled = thread != null && !busy
         send.alpha = if (send.isEnabled) 1f else .4f
 
+        val wasEmpty = displayedMessages.isEmpty()
         val updated = thread?.messages.orEmpty()
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
@@ -320,10 +464,13 @@ internal class ChatPage(
         }
         displayedMessages = updated
         displayedToday = today
-        if (updated.isNotEmpty()) scroll.post { scroll.scrollTo(0, messages.height) }
+        if (updated.isNotEmpty() && (wasEmpty || appearance.getBoolean(SizSettings.CHAT_AUTO_SCROLL, true))) {
+            scroll.post { scroll.scrollTo(0, messages.height) }
+        }
     }
 
     private fun addMessage(message: Message, zone: ZoneId, today: LocalDate, animate: Boolean) {
+        if (message.role == Role.ACTION && !appearance.getBoolean(SizSettings.CHAT_SHOW_ACTIONS, true)) return
         val dateTime = Instant.ofEpochMilli(message.at).atZone(zone)
         val day = dateTime.toLocalDate()
         if (day != displayedDay) {
@@ -365,18 +512,18 @@ internal class ChatPage(
         }
         val stack = column().apply { gravity = if (fromUser) Gravity.END else Gravity.START }
         val bubbleColor = when {
-            fromUser -> 0x406BE5CF
+            fromUser -> palette.bubble
             error -> 0x44B53650
-            else -> 0x1FFFFFFF
+            else -> palette.ghost
         }
-        val size = if (appearance.getBoolean("chatLarge", false)) 18f else 15f
-        stack.addView(label(message.text, size, if (error) 0xFFFFD6D6.toInt() else TITLE).apply {
+        val size = if (appearance.getBoolean(SizSettings.CHAT_LARGE, false)) 18f else 15f
+        stack.addView(label(message.text, size, if (error) palette.danger else TITLE).apply {
             setLineSpacing(dp(3).toFloat(), 1f)
-            background = rounded(bubbleColor, 20).apply { setStroke(dp(1), 0x33FFFFFF) }
+            background = rounded(bubbleColor, 20).apply { setStroke(dp(1), if (fromUser) palette.bubbleStroke else palette.divider) }
             val vertical = dp(if (error) 8 else 11)
             setPadding(dp(14), vertical, dp(14), vertical)
         })
-        if (appearance.getBoolean("chatTimes", true)) stack.addView(label(time, 10f, TIMESTAMP).apply {
+        if (appearance.getBoolean(SizSettings.CHAT_TIMES, true)) stack.addView(label(time, 10f, TIMESTAMP).apply {
             setPadding(dp(4), dp(3), dp(4), 0)
         })
         row.addView(stack, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
@@ -423,14 +570,6 @@ internal class ChatPage(
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     private companion object {
-        const val TITLE = 0xFFF3F0FF.toInt()
-        const val MUTED = 0xFFD0CDDF.toInt()
-        const val SUBTLE = 0xFFD0CDDF.toInt()
-        const val TIMESTAMP = 0xFFD0CDDF.toInt()
-        const val SEPARATOR = 0xFFD0CDDF.toInt()
-        const val INK = 0xFF0B0B0F.toInt()
-        const val ACCENT = 0xFFF2F1FF.toInt()
-        const val ACTION = 0xFFB9EDE6.toInt()
 
         val pendingReplies = mutableSetOf<String>()
         val io = Executors.newSingleThreadExecutor()

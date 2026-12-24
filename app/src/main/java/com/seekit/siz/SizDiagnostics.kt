@@ -56,10 +56,15 @@ class SizDiagnostics(context: Context) {
     fun lastReport(): String = prefs.getString(KEY_REPORT, "").orEmpty()
 
     private fun trimToLimit() {
-        if (lines.joinToString("\n").length <= CONTENT_LIMIT) return
-        if (lines.getOrNull(3) != OMITTED) lines.add(3, OMITTED)
-        while (lines.joinToString("\n").length > CONTENT_LIMIT && lines.size > 6) {
-            lines.removeAt(4)
+        // Running length instead of re-joining the whole report per line.
+        var length = lines.sumOf { it.length + 1 }
+        if (length <= CONTENT_LIMIT) return
+        if (lines.getOrNull(3) != OMITTED) {
+            lines.add(3, OMITTED)
+            length += OMITTED.length + 1
+        }
+        while (length > CONTENT_LIMIT && lines.size > 6) {
+            length -= lines.removeAt(4).length + 1
         }
     }
 

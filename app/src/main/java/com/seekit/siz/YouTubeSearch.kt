@@ -11,10 +11,14 @@ internal object YouTubeSearch {
         if (uri.scheme !in setOf("http", "https")) return null
         val path = uri.path.orEmpty().trim('/')
         val id = when (uri.host?.lowercase(Locale.ROOT)) {
-            "youtu.be" -> path
-            "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com" -> when {
+            // Real share links: youtu.be/<id>?si=... (query ignored), sometimes
+            // with a trailing path segment. Only the first segment is the ID.
+            "youtu.be", "www.youtu.be" -> path.substringBefore('/')
+            "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
+            "youtube-nocookie.com", "www.youtube-nocookie.com" -> when {
                 path == "watch" -> uri.rawQuery?.split('&')?.firstOrNull { it.startsWith("v=") }?.removePrefix("v=")
-                path.substringBefore('/') in setOf("shorts", "embed", "live") -> path.substringAfter('/')
+                path.substringBefore('/') in setOf("shorts", "embed", "live", "v") ->
+                    path.substringAfter('/').substringBefore('/')
                 else -> null
             }
             else -> null

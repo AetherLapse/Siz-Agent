@@ -82,6 +82,9 @@ object AppIntentRegistry {
         AppIntentProfile("photos", "Google Photos", listOf("com.google.android.apps.photos"), "photos.google.com"),
         AppIntentProfile("keep", "Google Keep", listOf("com.google.android.keep"), "keep.google.com"),
         AppIntentProfile("calendar", "Google Calendar", listOf("com.google.android.calendar"), "calendar.google.com"),
+        AppIntentProfile("slides", "Google Slides", listOf("com.google.android.apps.docs.editors.slides"), aliases = listOf("google slides")),
+        AppIntentProfile("docs", "Google Docs", listOf("com.google.android.apps.docs.editors.docs"), aliases = listOf("google docs")),
+        AppIntentProfile("sheets", "Google Sheets", listOf("com.google.android.apps.docs.editors.sheets"), aliases = listOf("google sheets")),
         AppIntentProfile("uber", "Uber", listOf("com.ubercab"), "www.uber.com"),
         AppIntentProfile("ola", "Ola", listOf("com.olacabs.customer"), "www.olacabs.com"),
         AppIntentProfile("rapido", "Rapido", listOf("com.rapido.passenger"), "www.rapido.bike"),
@@ -95,15 +98,18 @@ object AppIntentRegistry {
         }
     }
 
+    // Longest names first so "youtube music" beats "youtube"; sorted once.
+    private val byLongestName = profiles.sortedByDescending {
+        maxOf(it.id.length, it.displayName.length)
+    }
+
     fun findMentioned(text: String): AppIntentProfile? {
         val normalized = normalize(text)
-        return profiles
-            .sortedByDescending { maxOf(it.id.length, it.displayName.length) }
-            .firstOrNull {
-                containsPhrase(normalized, it.id) ||
-                    containsPhrase(normalized, it.displayName.lowercase(Locale.getDefault())) ||
-                    it.aliases.any { alias -> containsPhrase(normalized, alias.lowercase(Locale.getDefault())) }
-            }
+        return byLongestName.firstOrNull {
+            containsPhrase(normalized, it.id) ||
+                containsPhrase(normalized, it.displayName.lowercase(Locale.getDefault())) ||
+                it.aliases.any { alias -> containsPhrase(normalized, alias.lowercase(Locale.getDefault())) }
+        }
     }
 
     private fun normalize(value: String?): String = value
@@ -113,8 +119,20 @@ object AppIntentRegistry {
         ?.trim()
         .orEmpty()
 
-    private fun containsPhrase(text: String, phrase: String): Boolean =
-        Regex("(?:^|[^a-z0-9])${Regex.escape(phrase)}(?:$|[^a-z0-9])").containsMatchIn(text)
+    // Word-boundary phrase check without compiling a Regex per profile.
+    private fun containsPhrase(text: String, phrase: String): Boolean {
+        if (phrase.isEmpty()) return false
+        var from = 0
+        while (true) {
+            val at = text.indexOf(phrase, from)
+            if (at < 0) return false
+            val beforeOk = at == 0 || (text[at - 1] !in 'a'..'z' && text[at - 1] !in '0'..'9')
+            val end = at + phrase.length
+            val afterOk = end == text.length || (text[end] !in 'a'..'z' && text[end] !in '0'..'9')
+            if (beforeOk && afterOk) return true
+            from = at + 1
+        }
+    }
 
     fun searchUri(profile: AppIntentProfile, query: String): Uri? = profile.searchUriTemplate
         ?.replace("{query}", Uri.encode(query))
@@ -122,6 +140,7 @@ object AppIntentRegistry {
 }
 
 object DirectCommandParser {
+    private val SEARCH_STARTS = arrayOf("search", "find", "google", "look up", "youtube", "play")
     private val volumeUpPatterns = listOf(
         Regex("""^(?:turn|raise|increase|bump|put)\s+(?:up\s+)?(?:the\s+)?(?:media\s+|music\s+)?volume(?:\s+up)?$"""),
         Regex("""^(?:turn|put|bring|bump)\s+up\s+(?:the\s+)?(?:media\s+|music\s+)?volume$"""),
@@ -132,10 +151,40 @@ object DirectCommandParser {
         Regex("""^(?:turn|put|bring)\s+down\s+(?:the\s+)?(?:media\s+|music\s+)?volume$"""),
         Regex("""^make\s+(?:it|the\s+music|the\s+sound)\s+quieter$"""),
     )
+    // Compiled once: parse() runs per utterance; Regex(String) recompiles.
+    private val playPattern = Regex("""^(?:play|listen to)\s+(.+?)(?:\s+(?:on|in)\s+(youtube music|yt music|youtube|spotify|bit ?chord))?$""", RegexOption.IGNORE_CASE)
+    private val youtubePattern = Regex("""^(?:youtube|search youtube for|find on youtube)\s+(.+)$""", RegexOption.IGNORE_CASE)
+    private val playStoreForPattern = Regex("""^(?:search|find)\s+(?:the\s+)?(?:google\s+)?play store\s+for\s+(.+)$""", RegexOption.IGNORE_CASE)
+    private val findOnPlayStorePattern = Regex("""^find\s+(.+)\s+on\s+(?:the\s+)?(?:google\s+)?play store$""", RegexOption.IGNORE_CASE)
+    private val webSearchPattern = Regex("""^(?:search|look up)\s+(?:the\s+)?web\s+(?:for\s+)?(.+)$""", RegexOption.IGNORE_CASE)
+    private val googlePattern = Regex("""^google\s+(.+)$""", RegexOption.IGNORE_CASE)
+    private val searchForPattern = Regex("""^(?:search|find)\s+(.+?)\s+for\s+(.+)$""", RegexOption.IGNORE_CASE)
+    private val openAndPlayPattern = Regex("^(?:open|launch)\\s+(.+?)\\s+and\\s+(?:play|listen to)\\s+(.+)$", RegexOption.IGNORE_CASE)
+    private val openAndSearchPattern = Regex("^(?:open|launch)\\s+(.+?)\\s+and\\s+(?:search(?: for)?|find)\\s+(.+)$", RegexOption.IGNORE_CASE)
+    private val searchPattern = Regex("^(?:search(?: for)?|find)\\s+(.+?)(?:\\s+(?:on|in)\\s+([a-z0-9 ]+))?$", RegexOption.IGNORE_CASE)
+    private val navigatePattern = Regex("^(?:navigate|directions|take me|drive|go)\\s+to\\s+(.+)$", RegexOption.IGNORE_CASE)
+    private val dialPattern = Regex("^(?:call|dial)\\s+([+0-9][0-9 ()-]{5,})$", RegexOption.IGNORE_CASE)
+    private val smsPattern = Regex("^(?:text|sms)\\s+([+0-9][0-9 ()-]{5,})\\s+(?:saying|that|message)\\s+(.+)$", RegexOption.IGNORE_CASE)
+    private val whatsAppPattern = Regex("^(?:whatsapp|message on whatsapp)\\s+([+0-9][0-9 ()-]{5,})\\s+(?:saying|that|message)\\s+(.+)$", RegexOption.IGNORE_CASE)
+    private val telegramPattern = Regex("^(?:open|message)\\s+(?:telegram\\s+)?@?([a-z0-9_]{5,})\\s*(?:saying\\s+(.+))?$", RegexOption.IGNORE_CASE)
+    private val instagramPattern = Regex("^(?:open|show)\\s+(?:instagram\\s+)?@([a-z0-9._]+)$", RegexOption.IGNORE_CASE)
+    private val emailPattern = Regex("^(?:email|mail)\\s+([a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,})(?:\\s+(?:about|subject)\\s+(.+))?$", RegexOption.IGNORE_CASE)
+    private val meridiemPattern = Regex("""([ap])\.m$""", RegexOption.IGNORE_CASE)
+    private val calendarPattern = Regex("""^(?:add|create|schedule)\s+(.+?)\s+(?:to|in|on)\s+(?:my\s+)?calendar$""", RegexOption.IGNORE_CASE)
+    private val sharePattern = Regex("""^share(?:\s+(?:the\s+)?text)?\s+(.+)$""", RegexOption.IGNORE_CASE)
+    private val urlPattern = Regex("https?://\\S+", RegexOption.IGNORE_CASE)
+    private val timerPattern = Regex("^(?:set|start)\\s+(?:a\\s+)?timer\\s+(?:for\\s+)?(\\d+)\\s*(seconds?|minutes?|hours?)(?:\\s+(?:called|named)\\s+(.+))?$", RegexOption.IGNORE_CASE)
+    private val alarmPattern = Regex("^set\\s+(?:an\\s+)?alarm\\s+(?:for\\s+)?(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?(?:\\s+(?:called|named)\\s+(.+))?$", RegexOption.IGNORE_CASE)
+    private val nonNumberPattern = Regex("[^+0-9]")
 
     fun parse(raw: String): DirectAction? {
         val text = CommandText.normalize(raw)
         val lower = text.lowercase(Locale.getDefault())
+        // Routing guard: search/play with additional context (copy link,
+        // send, share, then...) is a chain for the planner/direct-action
+        // registry. Plain search stays a quick direct action below.
+        val searchLike = SEARCH_STARTS.any { lower.startsWith(it) }
+        if (searchLike && ChainRouting.hasAdditionalContext(lower)) return null
 
         when (lower) {
             "play music", "resume music", "resume playback" -> return DirectAction.ControlMedia(MediaControl.PLAY)
@@ -149,12 +198,12 @@ object DirectCommandParser {
             "mute", "mute volume", "mute audio" -> return DirectAction.AdjustVolume(VolumeControl.MUTE)
             "unmute", "unmute volume", "unmute audio" -> return DirectAction.AdjustVolume(VolumeControl.UNMUTE)
         }
-        Regex("""^(?:play|listen to)\s+(.+?)(?:\s+(?:on|in)\s+(youtube music|yt music|youtube|spotify|bit ?chord))?$""", RegexOption.IGNORE_CASE)
+        playPattern
             .matchEntire(text)?.let { match ->
                 return DirectAction.PlayMedia(match.groupValues[1].trim(), match.groupValues[2].ifBlank { null })
             }
         if (lower == "open battery saver") return DirectAction.OpenSettings("battery")
-        Regex("""^(?:youtube|search youtube for|find on youtube)\s+(.+)$""", RegexOption.IGNORE_CASE)
+        youtubePattern
             .matchEntire(text)?.let { return DirectAction.Search(it.groupValues[1], "youtube") }
         AudioCommandParser.parse(text)?.let { return DirectAction.Audio(it) }
         // Route natural audio commands locally before the Jev classifier can
@@ -162,15 +211,15 @@ object DirectCommandParser {
         val volumeUtterance = lower.trimEnd('.', '!', '?').removeSuffix(" please").trim()
         if (volumeUpPatterns.any { it.matches(volumeUtterance) }) return DirectAction.AdjustVolume(VolumeControl.UP)
         if (volumeDownPatterns.any { it.matches(volumeUtterance) }) return DirectAction.AdjustVolume(VolumeControl.DOWN)
-        Regex("""^(?:search|find)\s+(?:the\s+)?(?:google\s+)?play store\s+for\s+(.+)$""", RegexOption.IGNORE_CASE)
+        playStoreForPattern
             .find(text)?.groupValues?.get(1)?.trim()?.let { return DirectAction.PlayStoreSearch(it) }
-        Regex("""^find\s+(.+)\s+on\s+(?:the\s+)?(?:google\s+)?play store$""", RegexOption.IGNORE_CASE)
+        findOnPlayStorePattern
             .find(text)?.groupValues?.get(1)?.trim()?.let { return DirectAction.PlayStoreSearch(it) }
-        Regex("""^(?:search|look up)\s+(?:the\s+)?web\s+(?:for\s+)?(.+)$""", RegexOption.IGNORE_CASE)
+        webSearchPattern
             .find(text)?.groupValues?.get(1)?.trim()?.let { return DirectAction.Search(it) }
-        Regex("""^google\s+(.+)$""", RegexOption.IGNORE_CASE)
+        googlePattern
             .find(text)?.groupValues?.get(1)?.trim()?.let { return DirectAction.Search(it) }
-        Regex("""^(?:search|find)\s+(.+?)\s+for\s+(.+)$""", RegexOption.IGNORE_CASE)
+        searchForPattern
             .find(text)?.let { match ->
                 val provider = match.groupValues[1].trim()
                 if (AppIntentRegistry.find(provider) != null) {
@@ -178,50 +227,50 @@ object DirectCommandParser {
                 }
             }
 
-        Regex("^(?:open|launch)\\s+(.+?)\\s+and\\s+(?:play|listen to)\\s+(.+)$", RegexOption.IGNORE_CASE)
+        openAndPlayPattern
             .find(text)?.let { match ->
                 return DirectAction.PlayMedia(match.groupValues[2].trim(), match.groupValues[1].trim())
             }
-        Regex("^(?:open|launch)\\s+(.+?)\\s+and\\s+(?:search(?: for)?|find)\\s+(.+)$", RegexOption.IGNORE_CASE)
+        openAndSearchPattern
             .find(text)?.let { match ->
                 return DirectAction.Search(match.groupValues[2].trim(), match.groupValues[1].trim())
             }
-        Regex("^(?:search(?: for)?|find)\\s+(.+?)(?:\\s+(?:on|in)\\s+([a-z0-9 ]+))?$", RegexOption.IGNORE_CASE)
+        searchPattern
             .find(text)?.let { match ->
                 return DirectAction.Search(match.groupValues[1].trim(), match.groupValues[2].trim().takeIf { it.isNotBlank() })
             }
-        Regex("^(?:navigate|directions|take me|drive|go)\\s+to\\s+(.+)$", RegexOption.IGNORE_CASE)
+        navigatePattern
             .find(text)?.groupValues?.get(1)?.trim()?.let { return DirectAction.Navigate(it) }
-        Regex("^(?:call|dial)\\s+([+0-9][0-9 ()-]{5,})$", RegexOption.IGNORE_CASE)
+        dialPattern
             .find(text)?.groupValues?.get(1)?.let { return DirectAction.Dial(cleanNumber(it)) }
-        Regex("^(?:text|sms)\\s+([+0-9][0-9 ()-]{5,})\\s+(?:saying|that|message)\\s+(.+)$", RegexOption.IGNORE_CASE)
+        smsPattern
             .find(text)?.let { return DirectAction.Sms(cleanNumber(it.groupValues[1]), it.groupValues[2].trim()) }
-        Regex("^(?:whatsapp|message on whatsapp)\\s+([+0-9][0-9 ()-]{5,})\\s+(?:saying|that|message)\\s+(.+)$", RegexOption.IGNORE_CASE)
+        whatsAppPattern
             .find(text)?.let { return DirectAction.WhatsApp(cleanNumber(it.groupValues[1]), it.groupValues[2].trim()) }
-        Regex("^(?:open|message)\\s+(?:telegram\\s+)?@?([a-z0-9_]{5,})\\s*(?:saying\\s+(.+))?$", RegexOption.IGNORE_CASE)
+        telegramPattern
             .find(text)?.takeIf { lower.contains("telegram") }?.let {
                 return DirectAction.Telegram(it.groupValues[1], it.groupValues.getOrElse(2) { "" }.trim())
             }
-        Regex("^(?:open|show)\\s+(?:instagram\\s+)?@([a-z0-9._]+)$", RegexOption.IGNORE_CASE)
+        instagramPattern
             .find(text)?.let { return DirectAction.InstagramProfile(it.groupValues[1]) }
-        Regex("^(?:email|mail)\\s+([a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,})(?:\\s+(?:about|subject)\\s+(.+))?$", RegexOption.IGNORE_CASE)
+        emailPattern
             .find(text)?.let { return DirectAction.Email(it.groupValues[1], it.groupValues.getOrElse(2) { "" }.trim()) }
-        val clockText = text.trimEnd('.', '!', '?').replace(Regex("""([ap])\.m$""", RegexOption.IGNORE_CASE), "$1m")
+        val clockText = text.trimEnd('.', '!', '?').replace(meridiemPattern, "$1m")
         parseTimer(clockText)?.let { return it }
         parseAlarm(clockText)?.let { return it }
-        Regex("""^(?:add|create|schedule)\s+(.+?)\s+(?:to|in|on)\s+(?:my\s+)?calendar$""", RegexOption.IGNORE_CASE)
+        calendarPattern
             .find(text)?.groupValues?.get(1)?.trim()?.let { return DirectAction.CalendarEvent(it) }
-        Regex("""^share(?:\s+(?:the\s+)?text)?\s+(.+)$""", RegexOption.IGNORE_CASE)
+        sharePattern
             .find(text)?.groupValues?.get(1)?.trim()?.let { return DirectAction.ShareText(it) }
         if (lower in setOf("open camera", "take a photo", "take photo")) return DirectAction.Camera(false)
         if (lower in setOf("record a video", "open video camera")) return DirectAction.Camera(true)
         if (lower.startsWith("open settings")) return DirectAction.OpenSettings(lower.removePrefix("open settings").trim())
-        Regex("https?://\\S+", RegexOption.IGNORE_CASE).find(text)?.value?.let { return DirectAction.OpenUrl(it) }
+        urlPattern.find(text)?.value?.let { return DirectAction.OpenUrl(it) }
         return null
     }
 
     private fun parseTimer(text: String): DirectAction.SetTimer? {
-        val match = Regex("^(?:set|start)\\s+(?:a\\s+)?timer\\s+(?:for\\s+)?(\\d+)\\s*(seconds?|minutes?|hours?)(?:\\s+(?:called|named)\\s+(.+))?$", RegexOption.IGNORE_CASE)
+        val match = timerPattern
             .find(text) ?: return null
         val amount = match.groupValues[1].toLongOrNull() ?: return null
         if (amount !in 1..Int.MAX_VALUE.toLong()) return null
@@ -235,7 +284,7 @@ object DirectCommandParser {
     }
 
     private fun parseAlarm(text: String): DirectAction.SetAlarm? {
-        val match = Regex("^set\\s+(?:an\\s+)?alarm\\s+(?:for\\s+)?(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?(?:\\s+(?:called|named)\\s+(.+))?$", RegexOption.IGNORE_CASE)
+        val match = alarmPattern
             .find(text) ?: return null
         var hour = match.groupValues[1].toIntOrNull() ?: return null
         val minute = match.groupValues[2].toIntOrNull() ?: 0
@@ -248,7 +297,7 @@ object DirectCommandParser {
         return DirectAction.SetAlarm(hour, minute, match.groupValues.getOrElse(4) { "" }.trim())
     }
 
-    private fun cleanNumber(value: String): String = value.replace(Regex("[^+0-9]"), "")
+    private fun cleanNumber(value: String): String = value.replace(nonNumberPattern, "")
 }
 
 sealed interface DirectActionResult {
@@ -257,7 +306,18 @@ sealed interface DirectActionResult {
         val verifyWithAgent: Boolean,
         val expectedPackage: String? = null,
     ) : DirectActionResult
-    data class MediaLaunch(val query: String, val launched: Boolean, val player: String?) : DirectActionResult
+    /**
+     * @param mayShowResults the launch was a search/results hand-off, so if no
+     *   audio starts, tapping the first safe matching result is appropriate.
+     *   False for exact-video/control launches where a tap could hit a
+     *   related item instead.
+     */
+    data class MediaLaunch(
+        val query: String,
+        val launched: Boolean,
+        val player: String?,
+        val mayShowResults: Boolean = false,
+    ) : DirectActionResult
     data class Unsupported(val reason: String) : DirectActionResult
 }
 
@@ -397,7 +457,8 @@ class IntentActionRouter(private val context: Context) {
         }
         val player = profile?.displayName ?: MusicPrefs.playerLabel(context, targetPackage)
         val launched = firstLaunch("Opening $player", false, targetPackage, *candidates.toTypedArray())
-        return DirectActionResult.MediaLaunch(action.query, launched is DirectActionResult.Launched, player)
+        val didLaunch = launched is DirectActionResult.Launched
+        return DirectActionResult.MediaLaunch(action.query, didLaunch, player, mayShowResults = didLaunch)
     }
 
     /**

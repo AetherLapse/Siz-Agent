@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Shader
@@ -39,6 +40,9 @@ class BeamButton @JvmOverloads constructor(
         strokeCap = Paint.Cap.ROUND
     }
     private val visibleBounds = Rect()
+    private val beamMatrix = Matrix()
+    private var beamGradient: LinearGradient? = null
+    private var beamGradientSize = 0L
     var animateBeam = true
         set(value) {
             field = value
@@ -83,21 +87,13 @@ class BeamButton @JvmOverloads constructor(
         }
         val center = left + (right - left) * phase
         val spread = width * .22f
-        val gradient = LinearGradient(
-            center - spread,
-            y,
-            center + spread,
-            y,
-            intArrayOf(
-                Color.TRANSPARENT,
-                Color.rgb(72, 222, 202),
-                Color.WHITE,
-                Color.rgb(215, 87, 190),
-                Color.TRANSPARENT,
-            ),
-            null,
-            Shader.TileMode.CLAMP,
-        )
+        // One gradient per width, slid by matrix: allocating a gradient +
+        // colour array on every 50ms frame was pure GC churn.
+        val gradient = beamGradient?.takeIf { beamGradientSize == (width.toLong() shl 32 or height.toLong()) } ?: LinearGradient(
+            -spread, y, spread, y, BEAM_COLORS, null, Shader.TileMode.CLAMP,
+        ).also { beamGradient = it; beamGradientSize = width.toLong() shl 32 or height.toLong() }
+        beamMatrix.setTranslate(center, 0f)
+        gradient.setLocalMatrix(beamMatrix)
         beamGlow.shader = gradient
         beam.shader = gradient
         canvas.drawLine(left, y, right, y, beamGlow)
@@ -120,5 +116,12 @@ class BeamButton @JvmOverloads constructor(
 
     companion object {
         private const val BEAM_CYCLE_MS = 4_600L
+        private val BEAM_COLORS = intArrayOf(
+            Color.TRANSPARENT,
+            Color.rgb(72, 222, 202),
+            Color.WHITE,
+            Color.rgb(215, 87, 190),
+            Color.TRANSPARENT,
+        )
     }
 }

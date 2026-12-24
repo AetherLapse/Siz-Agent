@@ -27,6 +27,9 @@ class VoiceAccessibilityService : AccessibilityService() {
         val top: Int,
         val area: Int,
     )
+    // Compiled once: normalize() runs per node label in every tree walk.
+    private val nonWordOrSpace = Regex("[^\\p{L}\\p{N} ]")
+    private val whitespace = Regex("\\s+")
     @Volatile private var contentRevision = 0L
     private var cachedSnapshotRevision = -1L
     private var cachedSnapshotAt = 0L
@@ -124,9 +127,22 @@ class VoiceAccessibilityService : AccessibilityService() {
         walk(root) { node ->
             if (!node.isVisibleToUser || node.isPassword) return@walk true
             val actionable = node.isClickable || node.isLongClickable || clickableAncestor(node) != null
+            // State tags make the observation harness-grade: the planner can
+            // tell an editable/focused/checked/disabled control from a label
+            // instead of guessing (and tapping the search field to submit).
+            val tags = buildString {
+                if (actionable) append("[tap]")
+                if (node.isEditable) append("[edit]")
+                if (node.isFocused) append("[focused]")
+                if (node.isCheckable && node.isChecked) append("[checked]")
+                if (node.isSelected) append("[selected]")
+                if (!node.isEnabled) append("[disabled]")
+                if (node.isScrollable) append("[scroll]")
+                if (isNotEmpty()) append(' ')
+            }
             semanticMetadata(node).forEach { value ->
                 value.trim().takeIf(String::isNotBlank)?.let {
-                    values += if (actionable) "[tap] $it" else it
+                    values += tags + it
                 }
             }
             if (values.size >= limit) return@walk false
@@ -144,8 +160,21 @@ class VoiceAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow
         val packageName = root?.packageName?.toString().orEmpty().ifBlank { "unknown" }
         val controls = collectVisibleControls(root, limit)
+        val windowTitle = if (Build.VERSION.SDK_INT >= 28) root?.paneTitle?.toString()?.trim() else null
+        val focused = root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?.takeIf { it.isEditable && !it.isPassword }
         return buildString {
             appendLine("Package: $packageName")
+            if (!windowTitle.isNullOrBlank()) appendLine("Window: ${windowTitle.take(120)}")
+            if (focused != null) {
+                val hint = focused.hintText?.toString()?.trim().orEmpty()
+                val text = focused.text?.toString()?.trim().orEmpty()
+                appendLine(
+                    "Focused field:" +
+                        (if (hint.isNotBlank()) " hint=\"${hint.take(80)}\"" else "") +
+                        (if (text.isNotBlank()) " text=\"${text.take(120)}\"" else " (empty)")
+                )
+            }
             appendLine("Visible labels:")
             if (controls.isEmpty()) append("(none exposed to Accessibility)")
             else controls.forEach { appendLine("- ${it.replace('\n', ' ').take(120)}") }
@@ -157,6 +186,50 @@ class VoiceAccessibilityService : AccessibilityService() {
     }
 
     fun hasEditableField(): Boolean = findFirst(rootInActiveWindow) { it.isEditable } != null
+
+    /** True while the user/planner is still editing (e.g. search suggestions), not on a results list. */
+    fun hasFocusedEditableField(): Boolean =
+        rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.isEditable == true
+
+    /** Current text of the focused (or first) editable field, for postcondition receipts. */
+    fun focusedFieldText(): String? {
+        val root = rootInActiveWindow ?: return null
+        val field = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+            ?: findFirst(root) { it.isEditable } ?: return null
+        return field.text?.toString()
+    }
+
+    /** Click-to-focus the first editable field (e.g. WhatsApp compose box). */
+    fun focusEditableField(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val field = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+            ?: findFirst(root) { it.isEditable && it.isVisibleToUser } ?: return false
+        return field.performAction(AccessibilityNodeInfo.ACTION_CLICK) ||
+            field.performAction(AccessibilityNodeInfo.ACTION_FOCUS) ||
+            gestureAt(field, 70L)
+    }
+
+    /** ACTION_PASTE into the focused editable field; caller must read back. */
+    fun pasteIntoFocusedField(): Boolean {
+        if (!focusEditableField()) return false
+        val root = rootInActiveWindow ?: return false
+        val field = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+            ?: findFirst(root) { it.isEditable } ?: return false
+        return field.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+    }
+
+    /**
+     * Submit a search query with every safe route, in order: IME enter,
+     * exact suggestion row for the query, then exact Search/Go button.
+     * Never taps the editable field or its clear button. Caller verifies
+     * that a results page actually appeared.
+     */
+    fun submitSearch(query: String): Boolean {
+        if (submitFocusedField()) return true
+        val q = query.trim()
+        if (q.isNotBlank() && tapExactLabel(q) == 1) return true
+        return listOf("Search", "Go", "Search Google").any { tapExactLabel(it) == 1 }
+    }
 
     /**
      * Handles the common provider hand-off where a media intent opens a search
@@ -224,11 +297,73 @@ class VoiceAccessibilityService : AccessibilityService() {
             label.contains("search suggestion") || label.startsWith("ad ")
     }
 
-    private fun activateBestMatch(query: String, longPress: Boolean): Boolean {
+
+    /** Exact-label tap, bypassing UiMemory/fuzzy scoring. Returns match count tapped (0/1), -1 if ambiguous. */
+    internal fun tapExactLabel(label: String): Int {
+        val wanted = normalize(label); if (wanted.isBlank()) return 0
+        val matches = mutableListOf<AccessibilityNodeInfo>()
+        val seen = hashSetOf<String>()
+        walk(rootInActiveWindow) { node ->
+            if (!node.isVisibleToUser || !node.isEnabled || node.isEditable) return@walk true
+            if (semanticMetadata(node).any { normalize(it) == wanted }) {
+                val action = clickableAncestor(node)
+                if (action != null && !action.isEditable) {
+                    val b = android.graphics.Rect().also(action::getBoundsInScreen)
+                    if (seen.add("${b.left}:${b.top}:${b.right}:${b.bottom}")) matches += action
+                }
+            }; true
+        }
+        if (matches.size != 1) return if (matches.isEmpty()) 0 else -1
+        val t = matches[0]
+        return if (t.performAction(AccessibilityNodeInfo.ACTION_CLICK) || clickNearestParent(t) || gestureAt(t, 70L)) 1 else 0
+    }
+
+    /** Tap overflow (three dots) of topmost query-matching YouTube result card. */
+    internal fun tapResultOverflow(query: String): Boolean {
+        if (rootInActiveWindow?.packageName?.toString() != "com.google.android.youtube") return false
+        val q = normalize(query); if (q.isBlank()) return false
+        var bestTop = Int.MAX_VALUE; var bestBottom = 0
+        walk(rootInActiveWindow) { node ->
+            if (!node.isVisibleToUser || node.isEditable) return@walk true
+            val labels = semanticMetadata(node).map(::normalize)
+            if (labels.any(::isUnsafeMediaLabel)) return@walk true
+            val score = labels.maxOfOrNull { matchScore(q, it) } ?: 0
+            if (score >= 68) {
+                val b = android.graphics.Rect().also(node::getBoundsInScreen)
+                if (!b.isEmpty && b.top < bestTop) { bestTop = b.top; bestBottom = b.bottom }
+            }; true
+        }
+        if (bestTop == Int.MAX_VALUE) return false
+        var target: AccessibilityNodeInfo? = null; var targetRight = -1
+        walk(rootInActiveWindow) { node ->
+            if (!node.isVisibleToUser || !node.isEnabled || node.isEditable) return@walk true
+            val labels = semanticMetadata(node).map(::normalize)
+            if (labels.none { it == "more actions" || it.contains("overflow") }) return@walk true
+            val action = clickableAncestor(node) ?: return@walk true
+            val b = android.graphics.Rect().also(action::getBoundsInScreen)
+            // Overflow sits in same card band (allow title/menu vertical offset).
+            if (b.top >= bestTop - 40 && b.top <= bestBottom + 240 && b.right > targetRight) {
+                target = action; targetRight = b.right
+            }; true
+        }
+        val t = target ?: return false
+        return t.performAction(AccessibilityNodeInfo.ACTION_CLICK) || clickNearestParent(t) || gestureAt(t, 70L)
+    }
+
+    private fun activateBestMatch(
+        query: String,
+        longPress: Boolean,
+        excludeEditable: Boolean = TapTargetPolicy.excludeEditableFor(query),
+        excludeLabels: Set<String> = emptySet(),
+        exactLabelOnly: Boolean = false,
+    ): Boolean {
         val normalizedQuery = normalize(query)
         if (normalizedQuery.isBlank()) return false
+        // Generic search/send/submit taps must re-read the tree: a remembered
+        // point could now be the editable field holding the query.
+        val useMemory = USE_UI_MEMORY && !excludeEditable && excludeLabels.isEmpty() && !exactLabelOnly
         // Fast path: this label was tapped in this app moments ago, so skip the tree walk entirely.
-        if (!longPress && USE_UI_MEMORY) {
+        if (!longPress && useMemory) {
             val activePackage = rootInActiveWindow?.packageName?.toString().orEmpty()
             if (activePackage.isNotBlank()) {
                 val now = SystemClock.uptimeMillis()
@@ -261,17 +396,27 @@ class VoiceAccessibilityService : AccessibilityService() {
                 val label = normalize(rawLabel)
                 queryVariants.maxOf { (variant, penalty) -> matchScore(variant, label) - penalty - 18 }
             } ?: 0
-            val score = maxOf(directScore, contextScore)
+            val actionNode = clickableAncestor(node) ?: node
+            if (TapTargetPolicy.shouldExclude(
+                    query, direct, node.isEditable, actionNode.isEditable, excludeEditable, excludeLabels,
+                )
+            ) return@walk true
+            if (exactLabelOnly && direct.none { TapTargetPolicy.isExactGenericLabel(query, it) }) {
+                return@walk true
+            }
+            // For generic controls only the node's own label counts: a container
+            // must not score "search" from the editable field inside it.
+            val score = if (excludeEditable) directScore else maxOf(directScore, contextScore)
             if (score > 0) {
                 val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
-                candidates += Candidate(node, clickableAncestor(node) ?: node, score, bounds.width() * bounds.height())
+                candidates += Candidate(node, actionNode, score, bounds.width() * bounds.height())
             }
             true
         }
         val best = candidates.maxByOrNull {
             it.score * 1000 + when {
                 it.actionNode.isClickable -> 120
-                it.actionNode.isEditable || it.actionNode.isFocusable -> 80
+                !excludeEditable && (it.actionNode.isEditable || it.actionNode.isFocusable) -> 80
                 else -> 0
             } - (it.area / 20_000)
         } ?: return false
@@ -289,7 +434,7 @@ class VoiceAccessibilityService : AccessibilityService() {
             }
         }
         // Learn the label → point pair so the next "tap <label>" skips this walk.
-        if (performed && !longPress && USE_UI_MEMORY && !targetBounds.isEmpty) {
+        if (performed && !longPress && useMemory && !targetBounds.isEmpty) {
             val activePackage = rootInActiveWindow?.packageName?.toString().orEmpty()
             if (activePackage.isNotBlank()) {
                 UiMemory.remember(
@@ -345,21 +490,60 @@ class VoiceAccessibilityService : AccessibilityService() {
         node.viewIdResourceName?.substringAfterLast('/')?.replace('_', ' ')?.let(::add)
     }
 
+    /**
+     * Sets [text] and verifies it actually landed in the field. If the first
+     * attempt focused the wrong node or the text did not stick, re-find the
+     * editable field, click-to-focus it, and retry once.
+     */
     private fun typeIntoField(text: String): Boolean {
         val root = rootInActiveWindow ?: return false
-        val field = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: findFirst(root) { it.isEditable } ?: return false
+        val field = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+            ?: findFirst(root) { it.isEditable } ?: return false
+        if (setFieldText(field, text, clickToFocus = false)) return true
+        // Retry the same field (never a different editable on multi-field
+        // screens), this time click-to-focus first in case focus did not take.
+        val retryField = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?.takeIf { it.isEditable } ?: field
+        return setFieldText(retryField, text, clickToFocus = true)
+    }
+
+    private fun setFieldText(field: AccessibilityNodeInfo, text: String, clickToFocus: Boolean): Boolean {
+        if (clickToFocus) field.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         if (!field.isFocused) field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        return field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return false
+        // Password fields report masked text; the accepted SET_TEXT is the proof there.
+        if (field.isPassword) return true
+        if (TapTargetPolicy.typedTextLanded(text, field.text?.toString(), field.hintText?.toString())) {
+            return true
+        }
+        // The node may be stale after the edit; re-read a fresh editable field.
+        val fresh = rootInActiveWindow?.let { root ->
+            root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+                ?: findFirst(root) { it.isEditable }
+        }
+        return fresh != null &&
+            TapTargetPolicy.typedTextLanded(text, fresh.text?.toString(), fresh.hintText?.toString())
     }
 
     private fun submitFocusedField(): Boolean {
         val root = rootInActiveWindow ?: return false
-        val field = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: findFirst(root) { it.isEditable } ?: return false
+        val field = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+            ?: findFirst(root) { it.isEditable } ?: return false
         if (Build.VERSION.SDK_INT >= 30 && field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) return true
-        return activateBestMatch("search", false) || activateBestMatch("send", false) || activateBestMatch("go", false)
+        // Fallback buttons only: never tap the editable field itself, a node
+        // labelled with its hint/current text, or its clear-query button.
+        // Tapping any of those is how the planner deleted its own query.
+        val excludeLabels = listOfNotNull(field.hintText?.toString(), field.text?.toString())
+            .map(TapTargetPolicy::normalize).filter(String::isNotBlank).toSet()
+        return listOf("search", "send", "go").any { label ->
+            activateBestMatch(
+                label, longPress = false,
+                excludeEditable = true, excludeLabels = excludeLabels, exactLabelOnly = true,
+            )
+        }
     }
 
     private fun scroll(action: Int): Boolean {
@@ -422,7 +606,7 @@ class VoiceAccessibilityService : AccessibilityService() {
     }
 
     private fun normalize(value: String): String = value.lowercase(Locale.getDefault())
-        .replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()
+        .replace(nonWordOrSpace, " ").replace(whitespace, " ").trim()
 
     private fun queryVariants(query: String): List<Pair<String, Int>> {
         val variants = mutableListOf(query to 0)
@@ -447,6 +631,8 @@ class VoiceAccessibilityService : AccessibilityService() {
         val l = label.split(' ').toSet()
         val intersection = q.intersect(l).size
         if (intersection > 0) return 45 + (35 * intersection / max(q.size, l.size))
+        // Similarity >= .67 is impossible when lengths differ by >33%.
+        if (minOf(query.length, label.length) * 3 < max(query.length, label.length) * 2) return 0
         val distance = levenshtein(query, label)
         val similarity = 1f - distance.toFloat() / max(query.length, label.length)
         return if (similarity >= .67f) (similarity * 60).toInt() else 0

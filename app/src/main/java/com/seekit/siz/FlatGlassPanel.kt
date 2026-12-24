@@ -25,7 +25,8 @@ internal class FlatGlassPanel(
     private val bounds = RectF()
     private val rimBounds = RectF()
     private val innerBounds = RectF()
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF21B1B1F.toInt() }
+    private val palette = SizTheme.palette(context)
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = palette.panel }
     private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = density
@@ -68,15 +69,15 @@ internal class FlatGlassPanel(
         innerBounds.inset(density * 1.5f, density * 1.5f)
 
         rim.shader = LinearGradient(
-            0f, 0f, bounds.right, bounds.bottom, 0x47FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP,
+            0f, 0f, bounds.right, bounds.bottom, palette.rimTop, palette.rimBottom, Shader.TileMode.CLAMP,
         )
         highlight.shader = LinearGradient(
             0f, innerBounds.top, 0f, innerBounds.top + density * 8f,
-            0x20FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP,
+            palette.highlight, 0x00FFFFFF, Shader.TileMode.CLAMP,
         )
         lip.shader = LinearGradient(
             0f, innerBounds.bottom - density * 6f, 0f, innerBounds.bottom,
-            0x00000000, 0x38000000, Shader.TileMode.CLAMP,
+            0x00000000, palette.lip, Shader.TileMode.CLAMP,
         )
     }
 

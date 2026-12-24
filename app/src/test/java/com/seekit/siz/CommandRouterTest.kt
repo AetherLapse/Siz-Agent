@@ -40,7 +40,7 @@ class CommandRouterTest {
     @Test fun complexPhrasesGoToThePlanner() {
         val decision = decide("open instagram and send a message to the first person in my chat list")
         assertEquals(CommandRouter.Kind.PLANNER, decision.kind)
-        assertEquals("complex phrase", decision.note)
+        assertEquals("additional context chain", decision.note)
     }
 
     @Test fun unknownSimplePhraseFallsBackToThePlannerOnlyWhenConfigured() {

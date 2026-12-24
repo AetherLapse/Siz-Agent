@@ -23,6 +23,10 @@ class VoiceOrbView @JvmOverloads constructor(context: Context, attrs: AttributeS
     private var state = State.BREATHING
     private var startNanos = System.nanoTime()
     private val visibleBounds = android.graphics.Rect()
+    // Constant geometry, computed once instead of every 33ms frame.
+    private val RUBIK_MOVES = (0 until 14).map { i -> val axis = min(2, floor(hash(i.toDouble(), 2.3) * 3).toInt()); val lo = -1 + .5 * min(3, floor(hash(i.toDouble(), 5.9) * 4).toInt()); Move(axis, lo, lo + .5, (if (hash(i.toDouble(), 7.7) < .5) 1 else -1) * PI / 2) }
+    private val WEB_FIB = (0 until 41).map { fib(it, 41) }
+    private val RIBBON_FIB = (0 until 38).map { fib(it, 38) }
 
     init {
         contentDescription = "Siz status orb"
@@ -67,7 +71,10 @@ class VoiceOrbView @JvmOverloads constructor(context: Context, attrs: AttributeS
             linePaint.strokeWidth = line.w.toFloat()
             canvas.drawLine((line.x1 + ox).toFloat(), (line.y1 + oy).toFloat(), (line.x2 + ox).toFloat(), (line.y2 + oy).toFloat(), linePaint)
         }
-        frame.dots.filter { it.a >= .02 }.sortedBy { it.z }.forEach { dot ->
+        // In-place sort: filter+sortedBy allocated two lists every frame.
+        frame.dots.sortBy { it.z }
+        frame.dots.forEach { dot ->
+            if (dot.a < .02) return@forEach
             dotPaint.color = ink(dot.white, dot.a)
             canvas.drawCircle((dot.x + ox).toFloat(), (dot.y + oy).toFloat(), max(.3, dot.r).toFloat(), dotPaint)
         }
@@ -77,8 +84,12 @@ class VoiceOrbView @JvmOverloads constructor(context: Context, attrs: AttributeS
         }
     }
 
+    private val darkTheme = SizTheme.isDark(context)
+
     private fun ink(white: Double, alpha: Double): Int {
-        val gray = ((1.0 - white.coerceIn(0.0, 1.0)) * 255).roundToInt()
+        // Dark glass: light dots. Light glass: invert so the orb stays visible.
+        val level = if (darkTheme) 1.0 - white.coerceIn(0.0, 1.0) else white.coerceIn(0.0, 1.0)
+        val gray = (level * 255).roundToInt()
         return Color.argb((alpha.coerceIn(0.0, 1.0) * 255).roundToInt(), gray, gray, gray)
     }
 
@@ -135,7 +146,7 @@ class VoiceOrbView @JvmOverloads constructor(context: Context, attrs: AttributeS
     private fun rubik(size: Double, t: Double): Frame {
         val clock = t * 1.82
         val frame = Frame(); val radius = size * .41; val project = projector(clock * .55, .35 + .1 * sin(clock * .9), size / 2, size / 2, radius)
-        val moves = (0 until 14).map { i -> val axis = min(2, floor(hash(i.toDouble(), 2.3) * 3).toInt()); val lo = -1 + .5 * min(3, floor(hash(i.toDouble(), 5.9) * 4).toInt()); Move(axis, lo, lo + .5, (if (hash(i.toDouble(), 7.7) < .5) 1 else -1) * PI / 2) }
+        val moves = RUBIK_MOVES
         val tc = clock % (2 * moves.size * .42 + 1.2); val amount = DoubleArray(moves.size); var active = -1
         if (tc < 2 * moves.size * .42) { val slot = floor(tc / .42).toInt(); val p = (tc - slot * .42) / .42; val eased = 1 - (1 - min(1.0, p / .7)).pow(3)
             if (slot < moves.size) { for (i in 0 until slot) amount[i] = 1.0; amount[slot] = eased; active = slot } else { val u = 2 * moves.size - 1 - slot; for (i in 0 until u) amount[i] = 1.0; amount[u] = 1 - eased; active = u } }
@@ -151,7 +162,7 @@ class VoiceOrbView @JvmOverloads constructor(context: Context, attrs: AttributeS
     private fun web(size: Double, t: Double): Frame {
         val clock = t * 3.315
         val frame = Frame(); val radius = size * .4; val project = projector(clock * .12, .32, size / 2, size / 2, radius); val scale = radiusScale(size)
-        val nodes = (0 until 41).map { i -> val d = fib(i, 41); val x = d.x + .3 * (noise(i * .31 + 9, clock * .24) - .5) * 2; val y = d.y + .3 * (noise(i * .53 + 27, clock * .21) - .5) * 2; val z = d.z + .3 * (noise(i * .77 + 55, clock * .27) - .5) * 2; val l = sqrt(x*x + y*y + z*z); P3(x/l, y/l, z/l) }
+        val nodes = (0 until 41).map { i -> val d = WEB_FIB[i]; val x = d.x + .3 * (noise(i * .31 + 9, clock * .24) - .5) * 2; val y = d.y + .3 * (noise(i * .53 + 27, clock * .21) - .5) * 2; val z = d.z + .3 * (noise(i * .77 + 55, clock * .27) - .5) * 2; val l = sqrt(x*x + y*y + z*z); P3(x/l, y/l, z/l) }
         for (i in nodes.indices) for (j in i + 1 until nodes.size) { val a = nodes[i]; val b = nodes[j]; val dist = sqrt((a.x-b.x).pow(2) + (a.y-b.y).pow(2) + (a.z-b.z).pow(2)); if (dist < .72) { val p1 = project(a.x,a.y,a.z); val p2 = project(b.x,b.y,b.z); val depth = ((p1.z+p2.z)/2+1)/2; frame.lines += Line(p1.x,p1.y,p2.x,p2.y,.42,(1-dist/.72)*(.3+.55*depth),max(.6,.8*scale)) } }
         nodes.forEachIndexed { i, n -> val p = project(n.x,n.y,n.z); val depth=(p.z+1)/2; val pulse=1+.25*sin(clock*1.4+i*2.7); frame.dots += Dot(p.x,p.y,p.z,(1.33+1.71*depth)*pulse*scale,.55-.45*depth) }
         repeat(7) { s -> val seg=floor(clock*.55+s*7.31); val a=floor(hash(seg,s*3.1+1.7)*41).toInt(); val b=floor(hash(seg,s*5.7+4.2)*41).toInt(); if(a!=b){ val f=frac(clock*.55+s*7.31); val q=P3(lerp(nodes[a].x,nodes[b].x,f),lerp(nodes[a].y,nodes[b].y,f),lerp(nodes[a].z,nodes[b].z,f)); val l=sqrt(q.x*q.x+q.y*q.y+q.z*q.z); val p=project(q.x/l,q.y/l,q.z/l); val depth=(p.z+1)/2; frame.dots += Dot(p.x,p.y,p.z,(1.995+1.71*depth)*scale,.05,.5+.5*depth) } }
@@ -162,7 +173,7 @@ class VoiceOrbView @JvmOverloads constructor(context: Context, attrs: AttributeS
         val clock = t * if (faceOn) 3.24 else 2.34
         val wobMul = if (faceOn) .368 else 1.0
         val frame=Frame(); val radius=size*.39; val tilt=.3; val project=projector(0.0,tilt,size/2,size/2,1.0); val scale=radiusScale(size)
-        if (!faceOn) repeat(38){i-> val d=fib(i,38); val p=project(d.x*radius,d.y*radius,d.z*radius); val depth=(p.z/radius+1)/2; frame.dots+=Dot(p.x,p.y,p.z,.68*scale,.78,.1+.22*depth)}
+        if (!faceOn) repeat(38){i-> val d=RIBBON_FIB[i]; val p=project(d.x*radius,d.y*radius,d.z*radius); val depth=(p.z/radius+1)/2; frame.dots+=Dot(p.x,p.y,p.z,.68*scale,.78,.1+.22*depth)}
         val ta=if(faceOn)-tilt else .55; val ux=1.0; val uz=0.0; val vx=0.0; val vy=cos(ta); val vz=sin(ta); val nx=-uz*vy; val ny=uz*vx-ux*vz; val nz=ux*vy; val baseR=if(faceOn)radius/(1+.85*.23*wobMul) else radius
         val lanes = if (faceOn) 11 else 12
         repeat(lanes){ lane-> val off0=(lane-(lanes-1)/2.0)*.075; val edge=abs(lane-(lanes-1)/2.0)/max(1.0,(lanes-1)/2.0); repeat(44){k-> val a=k/44.0*2*PI; val wob=(.16*sin(a*3-clock*1.7+lane*.22)+.07*sin(a*5+clock*1.1))*wobMul; val radial=if(faceOn)1+wob else 1.0; val off=if(faceOn)off0 else off0+wob; val x=ux*cos(a)+vx*sin(a)+nx*off; val y=vy*sin(a)+ny*off; val z=uz*cos(a)+vz*sin(a)+nz*off; val l=sqrt(x*x+y*y+z*z); val rr=baseR*radial; val p=project(x/l*rr,y/l*rr,z/l*rr); val depth=(p.z/radius+1)/2; val radiusMul=if(faceOn).956 else .85; frame.dots+=Dot(p.x,p.y,p.z,(1.1+1.7*depth)*radiusMul*(1-.25*edge)*scale,.52-.44*depth+.18*edge,.4+.6*depth) } }
