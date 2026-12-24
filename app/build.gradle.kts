@@ -11,10 +11,31 @@ android {
         applicationId = "com.seekit.siz"
         minSdk = 26
         targetSdk = 35
-        versionCode = 77
-        versionName = "0.9.58-beta"
+        versionCode = 82
+        versionName = "0.9.63-beta"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }
+    }
+
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("SIZ_KEYSTORE_PATH") ?: "/root/.android/siz-release.jks"
+            val ksPass = System.getenv("SIZ_KEYSTORE_PASSWORD").orEmpty()
+            val keyPass = System.getenv("SIZ_KEY_PASSWORD") ?: ksPass
+            require(ksPass.isNotEmpty()) { "SIZ_KEYSTORE_PASSWORD is not set" }
+            storeFile = file(ksPath)
+            storePassword = ksPass
+            keyAlias = "siz-release"
+            keyPassword = keyPass
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = false
+            isDebuggable = false
+        }
     }
 
     buildFeatures { viewBinding = true }
