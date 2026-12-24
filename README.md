@@ -257,6 +257,17 @@ controls. If a search only opens an app, tap the result there.
   confirms that exact draft. From device testing on 2026-12-24 (v0.9.63-beta), where
   "email let's meet tomorrow to <address>" completed as a direct action without Siz
   writing the subject and body herself.
+- **Structured contact creation (planned)** — "create contact <name> with email
+  <address> and phone number <number>" should become a structured planner function
+  call, Gemma Mobile Actions style —
+  `createContact(firstName, lastName, phoneNumber, email)` — extracting and
+  normalising each field instead of driving the Contacts UI by taps or dumping the
+  raw phrase into a form. The parsed fields would be shown in the output box / rich
+  card for the user to check or edit, missing or ambiguous fields would be asked for
+  rather than guessed, and **confirmation before save is mandatory**: no contact is
+  created until the user confirms that exact card. From device testing on
+  2026-12-24, where Siz could not create a contact while the Gemma Mobile Actions
+  model produced the structured `createContact` call for the same kind of request.
 - **Clipboard read-back verification (known issue, to fix)** — from device diagnostics
   on 2026-12-23 (v0.9.63-beta): for "search for latest research regarding quantum energy
   and copy link of any publication or blog", the Google search ran and the clipboard
