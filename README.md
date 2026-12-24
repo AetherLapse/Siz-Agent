@@ -246,6 +246,17 @@ controls. If a search only opens an app, tap the result there.
   surface carrying the rich cards above (text + images, upward-expanding for long
   replies, tappable actions, confirmations inside the card), instead of see-through
   text over whatever app is behind it.
+- **Structured email drafting (planned)** — when the user gives an intent rather than a
+  finished email (e.g. "email let's meet tomorrow to <address>"), Siz should not dump
+  that raw phrase into a compose screen. The planner should turn it into a structured
+  function call, Gemma Mobile Actions style — `sendEmail(to, subject, body)` — extracting
+  the recipient and drafting the subject and body herself from the intent (and using the
+  user's exact subject/body when they dictate them). The drafted `to` / `subject` /
+  `body` would be shown in the output box / rich card for the user to check or edit, and
+  **confirmation before send is mandatory**: nothing is pushed/sent until the user
+  confirms that exact draft. From device testing on 2026-12-24 (v0.9.63-beta), where
+  "email let's meet tomorrow to <address>" completed as a direct action without Siz
+  writing the subject and body herself.
 - **Clipboard read-back verification (known issue, to fix)** — from device diagnostics
   on 2026-12-23 (v0.9.63-beta): for "search for latest research regarding quantum energy
   and copy link of any publication or blog", the Google search ran and the clipboard
